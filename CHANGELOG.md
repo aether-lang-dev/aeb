@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed
+
+- **The Maven resolver (`aeb-resolve.jar`) is built on bld compiled from
+  source at a pinned commit**, the head of rife2/bld#99, instead of bld 2.3.0
+  from Maven Central. That pull request makes bld read a pom or
+  `maven-metadata.xml` that begins with a byte-order mark, as Maven does, so
+  the resolver's own workaround (re-fetching such a pom and writing it into
+  bld's cache by reflection) is gone. Building the resolver now needs git, a
+  JDK 17 or later and network access; the bld jar is cached under
+  `~/.cache/aeb/bld-src/<commit>/`. When a bld release with the fix reaches
+  Maven Central, `tools/resolver/.build.ae` goes back to `java.jar_pinned`.
+
 ## v0.349 (2026-11-21)
 
 Needs Aether 0.898.0 or later; fetches 0.931.0 when it has to fetch one.

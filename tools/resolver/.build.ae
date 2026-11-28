@@ -1,10 +1,29 @@
 import bldr
 import java
-import java(jar_pinned, javac, no_module_info)
+import java(jar_vendored, javac, no_module_info)
+import std.os
+import std.string
 main() {
     bldr.build() {
-        java.jar_pinned("com.uwyn.rife2:bld:2.3.0",
-            "762d7809f62ab93528bcfc9558c103b22f5f080c948b68649b155639e957858f")
+        // Back to this when a bld release with rife2/bld#99 (a pom that begins
+        // with a byte-order mark) is on Maven Central:
+        // java.jar_pinned("com.uwyn.rife2:bld:2.3.0",
+        //     "762d7809f62ab93528bcfc9558c103b22f5f080c948b68649b155639e957858f")
+        //
+        // Until then, bld is built from source at this commit (the head of
+        // rife2/bld#99, approved by its maintainer). See bld-from-source.sh.
+        bld_commit = "fbdec72210e163994d003fb718c2c99c78686fed"
+        cache_root = os.getenv("XDG_CACHE_HOME")
+        if string.length(cache_root) == 0 {
+            cache_root = string.concat(os.getenv("HOME"), "/.cache")
+        }
+        bld_jar = "${cache_root}/aeb/bld-src/${bld_commit}/bld.jar"
+        rc = os.system("sh '${source_dir()}/bld-from-source.sh' '${bld_commit}' '${bld_jar}'")
+        if rc != 0 {
+            bldr.fail("could not build bld at ${bld_commit} from source (exit ${rc})")
+            return 1
+        }
+        java.jar_vendored(bld_jar)
         java.javac() { no_module_info() }
     }
 }

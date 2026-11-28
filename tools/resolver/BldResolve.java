@@ -61,7 +61,6 @@ import rife.bld.dependencies.Dependency;
 import rife.bld.dependencies.DependencyResolver;
 import rife.bld.dependencies.DependencySet;
 import rife.bld.dependencies.Repository;
-import rife.bld.dependencies.RepositoryArtifact;
 import rife.bld.dependencies.Scope;
 import rife.bld.dependencies.Version;
 import rife.bld.dependencies.VersionResolution;
@@ -173,8 +172,7 @@ public class BldResolve {
 
         var props = new HierarchicalProperties();
         var vr = new VersionResolution(props);
-        // The caching retriever: a pom is read once per run, and a pom that
-        // needs cleaning before bld can parse it can be put in (cleanPom).
+        // The caching retriever: a pom is read once per run.
         var retriever = ArtifactRetriever.cachingInstance();
 
         // versionOverrides() is bld's LIVE backing map (verified by disassembly:
@@ -230,16 +228,7 @@ public class BldResolve {
                     // getAllDependencies applies overrideDependency to the root
                     // and every transitive dep, and pulls in each dep's own
                     // declared dependencyManagement/parent automatically.
-                    DependencySet closure = null;
-                    for (int attempt = 0; closure == null; attempt++) {
-                        try {
-                            closure = resolver.getAllDependencies(Scope.compile, Scope.runtime);
-                        } catch (Exception e) {
-                            if (attempt > 50 || !cleanPom(e, retriever, repos)) throw e;
-                            resolver = new DependencyResolver(vr, retriever, repos, root);
-                        }
-                    }
-                    all.addAll(closure);
+                    all.addAll(resolver.getAllDependencies(Scope.compile, Scope.runtime));
                 } catch (Exception e) {
                     errors.add("cannot resolve " + coord + ": " + e.getMessage());
                 }
@@ -293,47 +282,6 @@ public class BldResolve {
 
         // Only the final result reaches the real stdout.
         if (!result.isEmpty()) System.out.println(result);
-    }
-
-    /**
-     * Some poms on Maven Central begin with a UTF-8 byte-order mark
-     * (dk.brics.automaton:automaton:1.11-8 is one). Maven reads them; bld's
-     * XML reader stops at "Content is not allowed in prolog", and the whole
-     * closure above that pom is lost. When `e` is that failure, fetch the pom
-     * named in it, drop everything before its first '<', and put the cleaned
-     * text into the retriever's cache so the next attempt parses it. True
-     * when something was cleaned and a retry is worth making.
-     */
-    private static boolean cleanPom(Exception e, ArtifactRetriever retriever, List<Repository> repos) {
-        String msg = String.valueOf(e.getMessage());
-        if (!msg.contains("Unable to parse artifact document")) return false;
-        Matcher m = Pattern.compile("from '([^']+\\.pom)'").matcher(msg);
-        if (!m.find()) return false;
-        String url = m.group(1);
-        try {
-            String xml;
-            if (url.startsWith("file:")) {
-                xml = new String(Files.readAllBytes(Paths.get(URI.create(url))), StandardCharsets.UTF_8);
-            } else if (url.startsWith("/")) {
-                xml = new String(Files.readAllBytes(Paths.get(url)), StandardCharsets.UTF_8);
-            } else {
-                HttpResponse<String> resp = HTTP.send(HttpRequest.newBuilder(URI.create(url)).GET().build(),
-                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-                if (resp.statusCode() != 200) return false;
-                xml = resp.body();
-            }
-            int lt = xml.indexOf('<');
-            if (lt <= 0) return false;      // nothing in front of the document: not this problem
-            String cleaned = xml.substring(lt);
-            var cache = ArtifactRetriever.class.getDeclaredMethod("cache", RepositoryArtifact.class, String.class);
-            cache.setAccessible(true);
-            for (Repository r : repos) cache.invoke(retriever, new RepositoryArtifact(r, url), cleaned);
-            System.err.println("note: " + url + " begins with " + lt
-                    + " character(s) before its XML (a byte-order mark); read without them");
-            return true;
-        } catch (Exception ex) {
-            return false;
-        }
     }
 
     // ---- --output nodes ---------------------------------------------------
@@ -434,15 +382,7 @@ public class BldResolve {
                 Dependency base = new Dependency(d.groupId(), d.artifactId(), d.version(),
                         d.classifier(), d.type());
                 var resolver = new DependencyResolver(vr, retriever, repos, base);
-                DependencySet direct = null;
-                for (int attempt = 0; direct == null; attempt++) {
-                    try {
-                        direct = resolver.getDirectDependencies(Scope.compile, Scope.runtime);
-                    } catch (Exception e) {
-                        if (attempt > 50 || !cleanPom(e, retriever, repos)) throw e;
-                        resolver = new DependencyResolver(vr, retriever, repos, base);
-                    }
-                }
+                DependencySet direct = resolver.getDirectDependencies(Scope.compile, Scope.runtime);
 
                 String pomXml = fetchPom(d.groupId(), d.artifactId(), d.version().toString(), fetchUrls);
                 if (pomXml != null) {
