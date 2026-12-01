@@ -383,6 +383,18 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   launcher has the same rule in bash (`aeb_fresh`) for the helpers it builds
   before any Aether tool exists. Keep the two in step. A new helper needs no
   list of what it imports. `itests/stale-helper-rebuilt.sh` holds it.
+- `tools/aebfe/module.ae` — when aeb-link may reuse a build file's generated
+  C, the orchestrator's, and the linked orchestrator from the last run. The
+  key is over aetherc's OWN `--emit-deps` manifest (aether 0.653, #1882):
+  every file it read (content-hashed) and every path it probed and found
+  nothing at (must still be absent, or it would shadow). Do not replace that
+  with a hand-kept list of inputs: aether's own build cache got exactly that
+  wrong five times. Anything doubtful about a manifest means "compile", never
+  "reuse". Took a 26-node no-op from ~6 s to ~0.3 s. `AEB_NO_FE_CACHE=1`
+  turns it off; `itests/frontend-cache-invalidates.sh` pins the invalidations
+  (an imported module edited, a shadowing file appearing, an SDK edit, a
+  broken node). The link is only reused when no module brings `@source` C or
+  `// aether-link:` libraries, whose headers and archives the key cannot see.
 - `lib/bldr/module.ae` — the core API: `bldr.build()`,
   `bldr.begin()`, `dep()`, `bldr._get()`, artifact helpers.
   Every language SDK depends on this. Also hosts shared **fixture

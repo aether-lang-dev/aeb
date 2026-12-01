@@ -1,0 +1,109 @@
+// tools/aebfe: when may aeb-link reuse the C it generated from a build file
+// last run? Only when the key over the compiler's own manifest (aetherc
+// --emit-deps) still matches: every file it read has the same content, and
+// every path it looked in and found nothing still holds nothing. Anything
+// doubtful about the manifest gives "", which aeb-link reads as "compile".
+// itests/frontend-cache-invalidates.sh pins the same rule end to end.
+
+import std.spec
+import aebfe
+import bldr(_sh, _sh_capture)
+import std.string
+import std.io
+import std.map
+
+_mktempdir() {
+    raw, _err = _sh_capture("mktemp -d")
+    d = string.trim(raw)
+    nat, _nerr = _sh_capture("cygpath -m ${d} 2>/dev/null")
+    n = string.trim(nat)
+    if string.length(n) > 0 { return n }
+    return d
+}
+
+// _fixture() — a dir with two "read" files and a manifest naming them plus
+// one absent path.
+_fixture() {
+    d = _mktempdir()
+    _a = io.write_file("${d}/a.ae", "a one\n")
+    _b = io.write_file("${d}/b.ae", "b one\n")
+    _m = io.write_file("${d}/m.deps", "# aether-deps v1\nread ${d}/a.ae\nabsent ${d}/shadow.ae\nread ${d}/b.ae\n")
+    return d
+}
+
+_key(d: string, salt: string) {
+    return aebfe.key(salt, "${d}/m.deps", map.new())
+}
+
+main() {
+    fw = spec.init()
+
+    spec.describe(fw, "aebfe.key") {
+        spec.it("is the same for the same inputs") callback {
+            d = _fixture()
+            k1 = _key(d, "s")
+            spec.assert_true(string.length(k1) == 64, "a sha256")
+            spec.assert_str_eq(_key(d, "s"), k1, "stable")
+        }
+        spec.it("changes when a file the compiler read changes") callback {
+            d = _fixture()
+            k1 = _key(d, "s")
+            _w = io.write_file("${d}/b.ae", "b two\n")
+            spec.assert_true(string.equals(_key(d, "s"), k1) == 0, "b.ae edited")
+        }
+        spec.it("changes with the salt") callback {
+            d = _fixture()
+            spec.assert_true(string.equals(_key(d, "s"), _key(d, "t")) == 0, "salt is part of the key")
+        }
+        spec.it("is empty when an absent path now exists (it would shadow)") callback {
+            d = _fixture()
+            _w = io.write_file("${d}/shadow.ae", "x\n")
+            spec.assert_str_eq(_key(d, "s"), "", "shadowing file")
+        }
+        spec.it("is empty when a read file has gone") callback {
+            d = _fixture()
+            _sh("rm -f '${d}/a.ae'")
+            spec.assert_str_eq(_key(d, "s"), "", "missing input")
+        }
+        spec.it("is empty with no manifest") callback {
+            d = _fixture()
+            spec.assert_str_eq(aebfe.key("s", "${d}/none.deps", map.new()), "", "no manifest")
+        }
+        spec.it("is empty for another manifest version") callback {
+            d = _fixture()
+            _w = io.write_file("${d}/m.deps", "# aether-deps v2\nread ${d}/a.ae\n")
+            spec.assert_str_eq(_key(d, "s"), "", "v2")
+        }
+        spec.it("is empty for a line it does not know") callback {
+            d = _fixture()
+            _w = io.write_file("${d}/m.deps", "# aether-deps v1\nread ${d}/a.ae\nprobe ${d}/b.ae\n")
+            spec.assert_str_eq(_key(d, "s"), "", "unknown kind")
+        }
+    }
+
+    spec.describe(fw, "aebfe memo") {
+        spec.it("keeps a hash for the run until forgotten") callback {
+            d = _fixture()
+            memo = map.new()
+            k1 = aebfe.key("s", "${d}/m.deps", memo)
+            _w = io.write_file("${d}/a.ae", "a two\n")
+            spec.assert_str_eq(aebfe.key("s", "${d}/m.deps", memo), k1, "memoised")
+            _f = aebfe.forget(memo, "${d}/a.ae")
+            spec.assert_true(string.equals(aebfe.key("s", "${d}/m.deps", memo), k1) == 0, "forgotten, so re-read")
+        }
+    }
+
+    spec.describe(fw, "aebfe save/load/drop") {
+        spec.it("round-trips a key and drops it") callback {
+            d = _fixture()
+            p = "${d}/k"
+            spec.assert_str_eq(aebfe.load(p), "", "none yet")
+            _s = aebfe.save(p, "abc")
+            spec.assert_str_eq(aebfe.load(p), "abc", "saved")
+            _x = aebfe.drop(p)
+            spec.assert_str_eq(aebfe.load(p), "", "dropped")
+        }
+    }
+
+    return spec.run_summary(fw)
+}

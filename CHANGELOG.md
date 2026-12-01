@@ -14,6 +14,22 @@
   `~/.cache/aeb/bld-src/<commit>/`. When a bld release with the fix reaches
   Maven Central, `tools/resolver/.build.ae` goes back to `java.jar_pinned`.
 
+### Faster
+
+- **A build whose build files have not changed no longer compiles them
+  again.** Every run used to turn every build file into C (transform-ae, then
+  aetherc, about 0.2 s a file, one after another) and link the orchestrator
+  afresh, so a 26-node no-op took about 6 s before a node ran. aeb-link now
+  keeps, per build file, a key over what the compiler actually read, taken
+  from aetherc's own dependency manifest (`--emit-deps`): the content of every
+  module, SDK and std file in the import closure, and the absence of every
+  path it looked in, so a file that would shadow an import also counts as a
+  change. The orchestrator compile and the link are reused the same way. The
+  26-node no-op now takes about 0.3 s; an edit recompiles only the files it
+  touches. A build that says so prints `aeb-link: reused the compiled form of
+  N of M build files`. `AEB_NO_FE_CACHE=1` turns it off.
+  `itests/frontend-cache-invalidates.sh` pins the invalidations.
+
 ## v0.349 (2026-11-21)
 
 Needs Aether 0.898.0 or later; fetches 0.931.0 when it has to fetch one.

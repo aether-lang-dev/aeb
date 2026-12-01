@@ -40,6 +40,7 @@ import std.strbuilder
 // Label / tag derivation is shared via the aeblabel module (built
 // with `--lib tools`) — one canonical copy, no drift across tools.
 import aebfresh
+import aebfe
 import aeblabel(infer_type, dirname_pure, extract_tag, file_to_label, counts_line, encode_name)
 
 extern println(s: string)
@@ -1016,6 +1017,24 @@ main() {
     _pc = io.stdout_write(string.concat(counts_line(files), "\n"))
 
     // --- Per-file transform + aetherc compile ---
+    //
+    // Reused when nothing it depends on has changed (tools/aebfe): the key is
+    // the node file's own text, its label and generated name, the transform-ae
+    // and aetherc binaries, the toolchain, the --lib flags and the working
+    // directory (fe_salt), plus the content of every file aetherc READ for it
+    // and the absence of every path it probed, from aetherc's own
+    // --emit-deps manifest. Without this every run re-ran both on every node
+    // (~0.2 s a file; a 26-node no-op spent ~6 s here). AEB_NO_FE_CACHE=1
+    // turns it off.
+    fe_on = 1
+    if string.length(os.getenv("AEB_NO_FE_CACHE")) > 0 { fe_on = 0 }
+    fe_memo = map.new()
+    fe_tr_hash = aebfe.file_hash(transform_ae, fe_memo)
+    fe_ac_hash = aebfe.file_hash(aetherc, fe_memo)
+    if string.length(fe_tr_hash) == 0 || string.length(fe_ac_hash) == 0 { fe_on = 0 }
+    fe_cwd = os.getcwd()
+    fe_base = "aebfe v1\n${toolchain}\n${fe_tr_hash}\n${fe_ac_hash}\n${compile_lib_flags}\n${aeb_lib}\n${aebhome}\n${fe_cwd}"
+    fe_hits = 0
     c_files = list.new()
     i = 0
     while i < n {
@@ -1041,52 +1060,80 @@ main() {
         // belong to the plan echo and must not drift past the build's output.
         _pl = io.stdout_write("  ${type}: ${display}\n")
 
-        // transform-ae <src> <fname> <label> <out> <aeb-lib> <aeb-home>
-        tr_cmd = string.concat(transform_ae, " ")
-        tr_cmd = string.concat(tr_cmd, src)
-        tr_cmd = string.concat(tr_cmd, " ")
-        tr_cmd = string.concat(tr_cmd, fname)
-        tr_cmd = string.concat(tr_cmd, " ")
-        tr_cmd = string.concat(tr_cmd, label)
-        tr_cmd = string.concat(tr_cmd, " ")
-        tr_cmd = string.concat(tr_cmd, ae_tmp)
-        tr_cmd = string.concat(tr_cmd, " ")
-        tr_cmd = string.concat(tr_cmd, aeb_lib)
-        tr_cmd = string.concat(tr_cmd, " ")
-        tr_cmd = string.concat(tr_cmd, aebhome)
-        // transform-ae refuses a node it cannot safely lower (retired grammar,
-        // an unclosed block, a builder opened inside another builder's
-        // block). Its rc was once discarded, so the build carried on from
-        // whatever ae_tmp the previous run left: nested test builders were
-        // silently dropped and the node still reported PASS. Stop instead.
-        tr_rc = _sh_link(tr_cmd)
-        if tr_rc != 0 {
-            _rmt = _sh_link(string.concat("rm -f ", ae_tmp))
-            _rmc = _sh_link(string.concat("rm -f ", c_out))
-            println("aeb-link: FATAL — ${file_path} was rejected by transform-ae (the error above).")
-            exit(1)
+        // Reuse last run's C for this file when its key still matches.
+        fe_deps = string.concat(string.concat(build_dir, "/"), string.concat(fname, ".deps"))
+        fe_keyf = string.concat(string.concat(build_dir, "/"), string.concat(fname, ".fekey"))
+        fe_salt = ""
+        fe_hit = 0
+        if fe_on == 1 {
+            src_hash = aebfe.file_hash(src, fe_memo)
+            fe_salt = "${fe_base}\n${src}\n${src_hash}\n${fname}\n${label}"
+            if string.length(src_hash) > 0 && file.exists(c_out) == 1 && file.exists(ae_tmp) == 1 {
+                stored = aebfe.load(fe_keyf)
+                if string.length(stored) > 0 {
+                    if string.equals(aebfe.key(fe_salt, fe_deps, fe_memo), stored) == 1 { fe_hit = 1 }
+                }
+            }
         }
+        if fe_hit == 1 { fe_hits = fe_hits + 1 }
+        if fe_hit == 0 {
+            // No key survives a rebuild that does not finish.
+            _fd = aebfe.drop(fe_keyf)
+            // transform-ae <src> <fname> <label> <out> <aeb-lib> <aeb-home>
+            tr_cmd = string.concat(transform_ae, " ")
+            tr_cmd = string.concat(tr_cmd, src)
+            tr_cmd = string.concat(tr_cmd, " ")
+            tr_cmd = string.concat(tr_cmd, fname)
+            tr_cmd = string.concat(tr_cmd, " ")
+            tr_cmd = string.concat(tr_cmd, label)
+            tr_cmd = string.concat(tr_cmd, " ")
+            tr_cmd = string.concat(tr_cmd, ae_tmp)
+            tr_cmd = string.concat(tr_cmd, " ")
+            tr_cmd = string.concat(tr_cmd, aeb_lib)
+            tr_cmd = string.concat(tr_cmd, " ")
+            tr_cmd = string.concat(tr_cmd, aebhome)
+            // transform-ae refuses a node it cannot safely lower (retired grammar,
+            // an unclosed block, a builder opened inside another builder's
+            // block). Its rc was once discarded, so the build carried on from
+            // whatever ae_tmp the previous run left: nested test builders were
+            // silently dropped and the node still reported PASS. Stop instead.
+            tr_rc = _sh_link(tr_cmd)
+            if tr_rc != 0 {
+                _rmt = _sh_link(string.concat("rm -f ", ae_tmp))
+                _rmc = _sh_link(string.concat("rm -f ", c_out))
+                println("aeb-link: FATAL — ${file_path} was rejected by transform-ae (the error above).")
+                exit(1)
+            }
 
-        // aetherc <--lib aeb_lib [--lib repo_root]> <ae_tmp> <c_out>
-        // One --lib flag per entry (compile_lib_flags) so SDK imports AND
-        // root-relative dotted cross-dir source imports both resolve,
-        // without a `;`-joined value the Windows shell would re-split.
-        ac_cmd = string.concat(aetherc, " ")
-        ac_cmd = string.concat(ac_cmd, compile_lib_flags)
-        ac_cmd = string.concat(ac_cmd, " ")
-        ac_cmd = string.concat(ac_cmd, ae_tmp)
-        ac_cmd = string.concat(ac_cmd, " ")
-        ac_cmd = string.concat(ac_cmd, c_out)
-        // A build file that no longer compiles must stop the build. Its
-        // previous run's .c is still on disk, so carrying on would link the
-        // OLD graph and exit 0 with the type error scrolled past: a stale,
-        // falsely green build. Delete that .c so nothing can link it.
-        ac_rc = _sh_link(ac_cmd)
-        if ac_rc != 0 {
-            _rm = _sh_link(string.concat("rm -f ", c_out))
-            println("aeb-link: FATAL — ${file_path} does not compile (the error above).")
-            println("aeb-link:   stopping rather than building from its last good version.")
-            exit(1)
+            // aetherc <--lib aeb_lib [--lib repo_root]> <ae_tmp> <c_out>
+            // One --lib flag per entry (compile_lib_flags) so SDK imports AND
+            // root-relative dotted cross-dir source imports both resolve,
+            // without a `;`-joined value the Windows shell would re-split.
+            ac_cmd = string.concat(aetherc, " ")
+            ac_cmd = string.concat(ac_cmd, compile_lib_flags)
+            if fe_on == 1 {
+                ac_cmd = string.concat(ac_cmd, " --emit-deps=")
+                ac_cmd = string.concat(ac_cmd, fe_deps)
+            }
+            ac_cmd = string.concat(ac_cmd, " ")
+            ac_cmd = string.concat(ac_cmd, ae_tmp)
+            ac_cmd = string.concat(ac_cmd, " ")
+            ac_cmd = string.concat(ac_cmd, c_out)
+            // A build file that no longer compiles must stop the build. Its
+            // previous run's .c is still on disk, so carrying on would link the
+            // OLD graph and exit 0 with the type error scrolled past: a stale,
+            // falsely green build. Delete that .c so nothing can link it.
+            ac_rc = _sh_link(ac_cmd)
+            if ac_rc != 0 {
+                _rm = _sh_link(string.concat("rm -f ", c_out))
+                println("aeb-link: FATAL — ${file_path} does not compile (the error above).")
+                println("aeb-link:   stopping rather than building from its last good version.")
+                exit(1)
+            }
+
+            // transform-ae and aetherc have just rewritten these: hash them anew.
+            _f1 = aebfe.forget(fe_memo, ae_tmp)
+            if fe_on == 1 { _fs = aebfe.save(fe_keyf, aebfe.key(fe_salt, fe_deps, fe_memo)) }
         }
 
         _lc = list.add(c_files, c_out)
@@ -1118,8 +1165,27 @@ main() {
     // the orchestrator imports each transformed per-file .ae, which carry the
     // user's root-relative dotted cross-dir imports, so the repo root must
     // be on the search path here too (matters for subdir invocations).
+    // Reused like a node file's C (tools/aebfe). gen-orchestrator has just
+    // rewritten orch_file, and its manifest names orch_file as read, so a new
+    // node list or a new gen-orchestrator shows as a changed key.
+    orch_deps = string.concat(build_dir, "/_orchestrator.deps")
+    orch_keyf = string.concat(build_dir, "/_orchestrator.fekey")
+    orch_salt = string.concat(fe_base, "\norchestrator")
+    _fo = aebfe.forget(fe_memo, orch_file)
+    orch_hit = 0
+    if fe_on == 1 && fe_hits == n && file.exists(orch_c) == 1 {
+        orch_stored = aebfe.load(orch_keyf)
+        if string.length(orch_stored) > 0 {
+            if string.equals(aebfe.key(orch_salt, orch_deps, fe_memo), orch_stored) == 1 { orch_hit = 1 }
+        }
+    }
+    if orch_hit == 0 { _fod = aebfe.drop(orch_keyf) }
     oc_cmd = string.concat(aetherc, " ")
     oc_cmd = string.concat(oc_cmd, compile_lib_flags)
+    if fe_on == 1 {
+        oc_cmd = string.concat(oc_cmd, " --emit-deps=")
+        oc_cmd = string.concat(oc_cmd, orch_deps)
+    }
     oc_cmd = string.concat(oc_cmd, " ")
     oc_cmd = string.concat(oc_cmd, orch_file)
     oc_cmd = string.concat(oc_cmd, " ")
@@ -1129,16 +1195,20 @@ main() {
     // node's recipe against a missing binary (Error 127 × N — one root failure
     // wearing N coats). So do NOT discard its stderr, and stop LOUDLY on failure
     // rather than letting make fan the 127s out with the real error silenced.
-    // aeb-link has no skip logic (it recompiles the orchestrator every run), so
+    // The compile above runs only when its key missed (orch_hit == 0), so
     // a failure here is always this run's failure — nothing stale to blame.
     // (asks/orchestrator-failures-silenced-and-stale-helper-tools.md)
     oc_cmd = string.concat(oc_cmd, " 2>&1")
-    oc_rc = _sh_link(oc_cmd)
+    oc_rc = 0
+    if orch_hit == 0 { oc_rc = _sh_link(oc_cmd) }
     if oc_rc != 0 {
         println("aeb-link: FATAL — failed to compile the fan-out orchestrator (${orch_c}).")
         println("aeb-link:   the error above is the real cause; the build is stopping here")
         println("aeb-link:   rather than running every node against a binary that was never built.")
         exit(1)
+    }
+    if orch_hit == 0 && fe_on == 1 {
+        _fos = aebfe.save(orch_keyf, aebfe.key(orch_salt, orch_deps, fe_memo))
     }
 
     // --- Link the orchestrator ---
@@ -1241,11 +1311,13 @@ main() {
     // (aether #1549/#1555): -D-sensitive, transitive, deduped across TUs, with
     // toolchain-managed libs dropped. aeb's manual orchestrator link bypasses
     // `ae build`, so it reads the headers itself. Empty in the common case.
+    link_extra = 0
     _al_seen = " "
     _kk = 0
     while _kk < n {
         _alcf, _ = list.get_string(c_files, _kk)
         _alnew = _aether_link_libs_link(_alcf, _al_seen)
+        if string.length(string.trim(_alnew)) > 0 { link_extra = 1 }
         libs_tail = string.concat(libs_tail, _alnew)
         cc = string.concat(cc, _alnew)
         // Fold this file's kept tokens (each " -lx") into seen as "-lx " so the
@@ -1326,8 +1398,47 @@ main() {
     cc = string.concat(cc, sysdeps)
     cc = string.concat(cc, winsysdeps)
     cc = string.concat(cc, " 2>&1")
+    // Reuse last run's binary when it would be linked from the same C, with
+    // the same flags, against the same libaether.a (tools/aebfe). Only for the
+    // plain case: a module's `@source` C or `// aether-link:` libraries can
+    // depend on headers and archives this key does not read, so those always
+    // go through the compile (and its own object cache) and the link.
+    link_keyf = string.concat(build_dir, "/_link.fekey")
+    link_key = ""
+    link_hit = 0
+    if fe_on == 1 && list.size(tu_list) == n + 1 && link_extra == 0 {
+        no_obj = os.getenv("AEB_NO_OBJ_CACHE")
+        lsb = strbuilder.new(4096)
+        strbuilder.append(lsb, "${fe_base}\nlink\n${link_cc}\n${inc_flags}\n${libs_tail}\n${sysdeps}\n${winsysdeps}\n${no_obj}\n${out_bin}\n")
+        lib_a = string.concat(libaether_dir, "/libaether.a")
+        lib_h = aebfe.file_hash(lib_a, fe_memo)
+        lok = 1
+        if string.length(lib_h) == 0 { lok = 0 }
+        strbuilder.append(lsb, lib_h)
+        lt = 0
+        while lt < list.size(tu_list) {
+            tu, _ = list.get_string(tu_list, lt)
+            _ft = aebfe.forget(fe_memo, tu)
+            th = aebfe.file_hash(tu, fe_memo)
+            if string.length(th) == 0 { lok = 0 }
+            strbuilder.append(lsb, "\n${tu} ${th}")
+            lt = lt + 1
+        }
+        lbody = strbuilder.finish(lsb)
+        if lok == 1 { link_key = aebfe.sha_text(lbody) }
+        if string.length(link_key) > 0 && file.exists(out_bin) == 1 {
+            if string.equals(aebfe.load(link_keyf), link_key) == 1 { link_hit = 1 }
+        }
+    }
+    if link_hit == 0 { _fld = aebfe.drop(link_keyf) }
+    if fe_hits > 0 || link_hit == 1 {
+        reused = "aeb-link: reused the compiled form of ${fe_hits} of ${n} build files"
+        if link_hit == 1 { reused = string.concat(reused, " and the linked orchestrator") }
+        _pr = io.stdout_write(string.concat(reused, " (unchanged since the last run)\n"))
+    }
     link_rc = 1
     objs_done = 0
+    if link_hit == 1 { link_rc = 0 }
     // Compile every TU to an object in PARALLEL, each one cached by the sha256
     // of its preprocessed text (tools/aeb-cc.sh), then link the objects. The
     // single `gcc a.c b.c ... -o out` above compiles its TUs one after another
@@ -1335,12 +1446,14 @@ main() {
     // not, because the orchestrator is rebuilt from the node entry files each
     // time). Opt out with AEB_NO_OBJ_CACHE=1; POSIX hosts only (the Windows
     // shell path keeps the single invocation).
-    if _is_windows_link() == 0 {
+    if _is_windows_link() == 0 && link_hit == 0 {
         if string.length(os.getenv("AEB_NO_OBJ_CACHE")) == 0 {
             objs_done = _compile_objects_link(aebhome, link_cc, inc_flags, build_dir, tu_list)
         }
     }
-    if objs_done == 1 {
+    if link_hit == 1 {
+        link_rc = 0
+    } else if objs_done == 1 {
         ocmd = string.concat(link_cc, " -O2 -pipe -w")
         ocmd = string.concat(ocmd, _obj_args_link(build_dir, list.size(tu_list)))
         ocmd = string.concat(ocmd, libs_tail)
@@ -1367,6 +1480,7 @@ main() {
         println("aeb-link:   binary that was never linked (which surfaces as Error 127 × N nodes).")
         exit(1)
     }
+    if link_hit == 0 { _fls = aebfe.save(link_keyf, link_key) }
 
     // --noexe (AEB_NOEXE=1): stop here. The orchestrator binary (out_bin) is
     // linked and on disk, but we do NOT run it — so no build work executes.

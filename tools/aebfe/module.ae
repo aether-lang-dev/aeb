@@ -1,0 +1,141 @@
+// aebfe — may a build file's generated C from the last run be used again?
+//
+// aeb-link turns every node file into C on every run: transform-ae, then
+// aetherc, ~0.2 s a file, one after another. Nothing was skipped, so a no-op
+// build of a 26-node tree spent ~6 s before any node ran, and a few hundred
+// nodes (one per Rust crate, say) would spend a minute. The C compile after it
+// was already cached (tools/aeb-cc.sh).
+//
+// The danger in skipping is a stale result that reads green: the C is only
+// as current as everything the compiler READ, and that is more than the node
+// file — every SDK module it imports, directly or through another, the std
+// modules, and the places aetherc looked for a module and found nothing (a
+// file appearing there later would shadow the one it used). A hand-kept list
+// of those is what aether's own build cache got wrong five times (#623,
+// #1025, #1421, #1882). So the list is the compiler's own: `aetherc
+// --emit-deps=<path>` (aether 0.653, #1882) writes a manifest of every file
+// it read and every path it probed and did not find:
+//
+//     # aether-deps v1
+//     read /…/lib/bldr/module.ae
+//     absent std/string/module.ae
+//
+// key(salt, manifest, memo) hashes the salt (what the caller says the output
+// depends on beyond the manifest: toolchain, helper binaries, flags, the
+// source the transformed file was made from) with the CONTENT of every read
+// file, and gives "" — not reusable — when the manifest is missing, is not
+// v1, names a line it does not know, names a file it cannot read, or names
+// an absent path that now exists. "" always means "compile"; there is no
+// path from a doubtful manifest to a reused result. aetherc removes the
+// manifest itself when its own list was incomplete (#2537).
+//
+// Hashes are memoised per run in `memo` (path -> sha256): the same std and
+// SDK files are read by every node. A file the run itself rewrites must be
+// forgotten with forget() before it is hashed again.
+
+import std.string
+import std.file
+import std.fs
+import std.io
+import std.map
+import std.strbuilder
+import std.cryptography
+
+exports(sha_text, file_hash, forget, key, load, save, drop)
+
+// sha_text(s) — sha256 of s, "" if hashing is unavailable.
+sha_text(s: string) {
+    d, err = cryptography.sha256_hex(string.bytes(s))
+    if string.length(err) > 0 { return "" }
+    return d
+}
+
+// file_hash(p, memo) — sha256 of p's bytes, "" if it cannot be read.
+file_hash(p: string, memo: ptr) {
+    if map.has(memo, p) == 1 {
+        h, _ = map.get_string(memo, p)
+        return h
+    }
+    h = ""
+    bytes, length, rerr = fs.read_binary(p)
+    if string.length(rerr) == 0 {
+        d, herr = cryptography.sha256_hex(string.bytes(bytes))
+        if string.length(herr) == 0 { h = d }
+    }
+    _p = map.put(memo, p, string.concat(h, ""))
+    return h
+}
+
+// forget(memo, p) — drop p's memoised hash (the run has just rewritten it).
+forget(memo: ptr, p: string) {
+    if map.has(memo, p) == 1 { map.remove(memo, p) }
+    return 0
+}
+
+// key(salt, manifest_path, memo) — the reuse key, or "" (see the header).
+key(salt: string, manifest_path: string, memo: ptr) {
+    text, err = io.read_file(manifest_path)
+    if string.length(err) > 0 { return "" }
+    if string.starts_with(text, "# aether-deps v1\n") == 0 { return "" }
+    sb = strbuilder.new(4096)
+    strbuilder.append(sb, salt)
+    strbuilder.append(sb, "\n")
+    lines = string.split(text, "\n")
+    n = string.array_size(lines)
+    ok = 1
+    i = 1
+    while i < n && ok == 1 {
+        l = string.array_get(lines, i)
+        if string.length(l) == 0 {
+            ok = 1
+        } else if string.starts_with(l, "read ") == 1 {
+            p = string.substring(l, 5, string.length(l))
+            h = file_hash(p, memo)
+            if string.length(h) == 0 {
+                ok = 0
+            } else {
+                strbuilder.append(sb, "R ")
+                strbuilder.append(sb, p)
+                strbuilder.append(sb, " ")
+                strbuilder.append(sb, h)
+                strbuilder.append(sb, "\n")
+            }
+        } else if string.starts_with(l, "absent ") == 1 {
+            p = string.substring(l, 7, string.length(l))
+            if fs.exists(p) == 1 {
+                ok = 0
+            } else {
+                strbuilder.append(sb, "A ")
+                strbuilder.append(sb, p)
+                strbuilder.append(sb, "\n")
+            }
+        } else if string.starts_with(l, "#") == 0 {
+            ok = 0
+        }
+        i = i + 1
+    }
+    string.array_free(lines)
+    body = strbuilder.finish(sb)
+    if ok == 0 { return "" }
+    return sha_text(body)
+}
+
+// load(path) — the key stored at path, "" when there is none.
+load(path: string) {
+    text, err = io.read_file(path)
+    if string.length(err) > 0 { return "" }
+    return string.trim(text)
+}
+
+// save(path, k) — store k at path (nothing when k is "").
+save(path: string, k: string) {
+    if string.length(k) == 0 { return 0 }
+    _w = io.write_file(path, string.concat(k, "\n"))
+    return 0
+}
+
+// drop(path) — remove a stored key, so an interrupted rebuild leaves none.
+drop(path: string) {
+    if file.exists(path) == 1 { fs.unlink(path) }
+    return 0
+}

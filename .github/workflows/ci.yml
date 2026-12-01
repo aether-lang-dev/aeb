@@ -216,6 +216,12 @@ jobs:
       # is rebuilt; "the binary exists" kept one from before a pull in use.
       - name: stale helper tools are rebuilt
         run: itests/stale-helper-rebuilt.sh
+      # aeb-link reuses a build file's compiled form only while nothing the
+      # compiler read (per aetherc --emit-deps) has changed: an edited import,
+      # a file that would shadow one, an SDK edit and a broken node all
+      # compile again.
+      - name: front-end cache invalidates
+        run: itests/frontend-cache-invalidates.sh
       # One aeb invocation builds with one Aether toolchain: AETHER_FETCH and a
       # newer release (both from get.sh) never meet in one compile and link,
       # whatever AETHER_HOME says, and helpers are rebuilt per toolchain.
