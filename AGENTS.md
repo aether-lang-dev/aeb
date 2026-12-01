@@ -702,6 +702,11 @@ Look at `lib/bash/module.ae` for the simplest complete example.
 
 1. **Setters** at the top — pure data accumulation into the builder
    map. One arg per call. `_ctx: ptr` is the magic first parameter.
+   A setter whose argument is one of a fixed set of words checks it with
+   `bldr._setter_word("<mod>.<setter>", value, "a|b")`, which stops the
+   node naming the words it takes. An unchecked word that matches nothing
+   is silently "not set": `source_layout("maven")`, the migration guide's
+   own spelling, compiled no sources for months.
 2. **Pure command-string builders** in the middle — `*_cmd(opts) ->
    string`. These are what `tests/test_*_cmd.ae` exercise. Keep
    them I/O-free.

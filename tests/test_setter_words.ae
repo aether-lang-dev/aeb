@@ -1,0 +1,36 @@
+// bldr._word_problem: a setter that takes one of a fixed set of words says
+// what it takes when given another, instead of storing a word nothing
+// matches. source_layout("maven") — the migration guide's spelling — once
+// compiled no sources and said nothing.
+
+import std.spec
+import bldr(_word_problem)
+import std.string
+
+main() {
+    fw = spec.init()
+
+    spec.describe(fw, "bldr._word_problem") {
+        spec.it("accepts a word it knows") callback {
+            spec.assert_str_eq(_word_problem("java.source_layout", "maven idiomatic", "maven idiomatic"), "", "known")
+        }
+        spec.it("names the words it takes, and the nearest") callback {
+            spec.assert_str_eq(_word_problem("java.source_layout", "maven", "maven idiomatic"),
+                "java.source_layout(\"maven\") is not a value java.source_layout knows; it takes \"maven idiomatic\" (did you mean \"maven idiomatic\"?)",
+                "maven")
+        }
+        spec.it("lists every word, with no guess when nothing is near") callback {
+            spec.assert_str_eq(_word_problem("x.mode", "zzz", "fast|slow"),
+                "x.mode(\"zzz\") is not a value x.mode knows; it takes \"fast\", \"slow\"",
+                "no near word")
+        }
+        spec.it("picks a word that the value is part of") callback {
+            spec.assert_true(string.contains(_word_problem("x.mode", "slo", "fast|slow"), "did you mean \"slow\"") == 1, "near")
+        }
+        spec.it("is case-sensitive") callback {
+            spec.assert_true(string.length(_word_problem("x.mode", "Fast", "fast|slow")) > 0, "Fast is not fast")
+        }
+    }
+
+    return spec.run_summary(fw)
+}

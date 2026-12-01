@@ -175,6 +175,48 @@ _mark_failed(s: ptr, label: string, reason: string) {
 // a later reason_of() query, and surface it to the build log. Reads the
 // session back-ref begin() stashed in ctx; a no-op in standalone
 // `bldr.start()` mode (no session).
+// _word_problem(setter, value, words) — "" when `value` is one of `words`
+// ("|"-separated), else the message saying what it should be. Pure, so
+// tests/test_setter_words.ae checks it directly.
+_word_problem(setter: string, value: string, words: string) {
+    parts = string.split(words, "|")
+    n = string.array_size(parts)
+    listed = ""
+    near = ""
+    i = 0
+    found = 0
+    while i < n {
+        w = string.array_get(parts, i)
+        if string.equals(w, value) == 1 { found = 1 }
+        if string.length(listed) > 0 { listed = string.concat(listed, ", ") }
+        listed = string.concat(listed, "\"${w}\"")
+        if string.length(near) == 0 && string.length(value) > 0 {
+            if string.contains(w, value) == 1 || string.contains(value, w) == 1 { near = w }
+        }
+        i = i + 1
+    }
+    string.array_free(parts)
+    if found == 1 { return "" }
+    msg = "${setter}(\"${value}\") is not a value ${setter} knows; it takes ${listed}"
+    if string.length(near) > 0 { msg = string.concat(msg, " (did you mean \"${near}\"?)") }
+    return msg
+}
+
+// _setter_word(setter, value, words) — for a setter whose argument is one of
+// a fixed set of words: stop the node, naming the words, when it is not one
+// of them. Before this an unknown word was stored and then matched nothing,
+// so `source_layout("maven")` (as the migration guide said) compiled no
+// sources and said nothing. A setter runs on a builder's config map, which
+// has no session to record a failure on, so this prints and exits, as a
+// compile error would.
+_setter_word(setter: string, value: string, words: string) {
+    problem = _word_problem(setter, value, words)
+    if string.length(problem) == 0 { return 0 }
+    println("aeb: FAILED — ${problem}")
+    exit(1)
+    return 1
+}
+
 fail(_ctx: ptr, reason: string) {
     if _ctx == 0 { return 0 }
     ctx = _ctx

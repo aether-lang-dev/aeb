@@ -145,7 +145,7 @@ aeb(cap) {
         dep("org.projectlombok:lombok")
         java.javac() {
             release("25")
-            source_layout("maven")
+            source_layout("maven idiomatic")
             enable_preview()
         }
     }
@@ -183,7 +183,7 @@ import java (release, source_layout, enable_preview, generated_sources)
     dep("com.querydsl:querydsl-apt")
     java.javac() {
         release("25")
-        source_layout("maven")
+        source_layout("maven idiomatic")
         enable_preview()
         generated_sources("target/module/generated-sources")
     }
@@ -211,7 +211,7 @@ aeb(cap) {
         dep("org.springframework.boot:spring-boot-data-jpa-test")
         java.javac_test() {
             release("25")
-            source_layout("maven")
+            source_layout("maven idiomatic")
             enable_preview()
         }
         java.junit5() {
@@ -364,7 +364,7 @@ These Maven features need manual handling:
 | ByteBuddy/jmolecules transform | Post-compilation step not yet supported |
 | jOOQ code generation | Pre-build code generation not yet supported |
 | EclipseLink weaving | Not yet supported |
-| Kotlin compilation | Use `kotlin.kotlinc()` with `source_layout("maven")` |
+| Kotlin compilation | Use `kotlin.kotlinc()` with `source_layout("maven idiomatic")` |
 | Multi-release JARs | Not yet supported |
 
 ## Appendix: Resolver Limitations
