@@ -62,8 +62,8 @@ the two in step.)
 | Test orchestration | ◐ Test SDKs + per-target pass/fail counts feed `[telemetry]`; structured XML reports TODO. |
 | Build telemetry | ◐ Per-module timing + cache in `[telemetry]`; standalone view + tiers done; file/web renderers TODO. |
 | Hermetic toolchains | ✗ Selects what's on `PATH`, never provisions (a deliberate divergence). |
-| Remote build cache | ✗ TODO — local cache units are the natural seed. |
-| Lockfiles for reproducibility | ✗ TODO — resolver computes the closure but writes no lockfile. |
+| Remote build cache | ◐ A shared filesystem store behind the local cache (`AEB_REMOTE_CACHE_URL=file:///…`: NFS, a CI volume); HTTP not wired yet. |
+| Lockfiles for reproducibility | ◐ Maven only: with `maven_nodes(...)` each artifact is a committed, sha256-pinned build file and `--locked` refuses anything new. Other ecosystems keep their own lockfiles. |
 | Artifact publishing | ✗ TODO — builds fat jars; no publish step yet. |
 | IDE / LSP integration | ✗ TODO — no `aeb-lsp` yet. |
 | Cross-compilation | ✗ TODO — roadmap. |
