@@ -481,12 +481,25 @@ See [docs/design/graph-mermaid-run-colouring.md](docs/design/graph-mermaid-run-c
 
 ### Build graph queries
 
-`aeb query`, `aeb owners`, `aeb path`, and `aeb why` answer read-only
-questions against the same build-file DAG that `aeb --graph` renders.
-They scan the tree, write `target/_aeb/_edges.txt`, print the answer,
-and exit before compiling or running any target.
+`aeb explain`, `aeb deps`, `aeb rdeps`, `aeb query`, `aeb owners`,
+`aeb path`, and `aeb why` answer read-only questions against the same
+build-file DAG that `aeb --graph` renders. They scan the tree, write
+`target/_aeb/_edges.txt`, print the answer, and exit before compiling or
+running any target. Each takes a build file or a directory holding one.
 
 ```bash
+# What a build file is and does: its type, what it says it is for
+# (meta.desc), the builders it runs, whether it runs commands of its own,
+# its deps and dependents, and the package coordinates it resolves
+aeb explain libs/core/.build.ae
+
+# Every target that depends on this one, directly or not:
+# what to rebuild and retest when you change it
+aeb rdeps libs/core
+
+# Everything this target depends on
+aeb deps apps/api/.build.ae
+
 # Transitive dependencies of a target
 aeb query 'deps(apps/api/.build.ae)'
 

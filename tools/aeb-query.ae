@@ -6,6 +6,7 @@
 //   aeb-query <edges-file> owners path/to/source
 //   aeb-query <edges-file> path from/.build.ae to/.build.ae
 //   aeb-query <edges-file> why  from/.build.ae to/.build.ae
+//   aeb-query <edges-file> explain path/.build.ae
 
 import std.string
 import std.file
@@ -18,7 +19,7 @@ import std.map
 // Shared with the other graph-walking tool — one canonical copy.
 // NB _walk_dirname returns "" (not ".") at the top; that is the
 // ancestor-walk loop's termination sentinel. See aeblabel.
-import aeblabel(_walk_dirname, split_lines, split_tokens)
+import aeblabel(_walk_dirname, split_lines, split_tokens, infer_type, file_to_label)
 
 extern println(s: string)
 extern exit(code: int)
@@ -290,10 +291,165 @@ _query_arg(expr: string) {
     return string.substring(expr, open + 1, close)
 }
 
+// _is_ident_char(c) — 1 for [A-Za-z0-9_].
+_is_ident_char(c: string) {
+    if string.compare(c, "a") >= 0 && string.compare(c, "z") <= 0 { return 1 }
+    if string.compare(c, "A") >= 0 && string.compare(c, "Z") <= 0 { return 1 }
+    if string.compare(c, "0") >= 0 && string.compare(c, "9") <= 0 { return 1 }
+    if string.equals(c, "_") == 1 { return 1 }
+    return 0
+}
+
+// _builder_on(line) — "mod.verb" when the line opens a builder block
+// (`mod.verb(...) {`), "" otherwise. bldr.build is the node's own block,
+// not a builder, and is left out.
+_builder_on(line: string) {
+    t = string.trim(line)
+    if string.starts_with(t, "//") == 1 { return "" }
+    if string.ends_with(t, "{") == 0 { return "" }
+    open = string.index_of(t, "(")
+    if open <= 0 { return "" }
+    name = string.substring(t, 0, open)
+    dot = string.index_of(name, ".")
+    if dot <= 0 || dot >= string.length(name) - 1 { return "" }
+    k = 0
+    while k < string.length(name) {
+        c = string.substring(name, k, k + 1)
+        if _is_ident_char(c) == 0 && string.equals(c, ".") == 0 { return "" }
+        k = k + 1
+    }
+    if string.equals(name, "bldr.build") == 1 { return "" }
+    return name
+}
+
+// _quoted_after(line, call) — the first "..." argument of `call(` on the
+// line, "" when there is none.
+_quoted_after(line: string, call: string) {
+    at = string.index_of(line, call)
+    if at < 0 { return "" }
+    rest = string.substring(line, at + string.length(call), string.length(line))
+    if string.starts_with(rest, "\"") == 0 { return "" }
+    rest = string.substring(rest, 1, string.length(rest))
+    close = string.index_of(rest, "\"")
+    if close < 0 { return "" }
+    return string.substring(rest, 0, close)
+}
+
+// _list_count(adj, key) — how many entries adj[key] holds.
+_list_count(adj: ptr, key: string) {
+    if map.has(adj, key) == 0 { return 0 }
+    l, _ = map.get(adj, key)
+    return list.size(l)
+}
+
+// _print_indented(items) — sorted, one per line, under a heading.
+_print_indented(items: ptr) {
+    buf = ""
+    n = list.size(items)
+    i = 0
+    while i < n {
+        it, _ = list.get(items, i)
+        if string.length(buf) > 0 { buf = string.concat(buf, "\n") }
+        buf = string.concat(buf, it)
+        i = i + 1
+    }
+    sorted = _sort_lines(buf)
+    if string.length(sorted) == 0 { return 0 }
+    lines = split_lines(sorted)
+    j = 0
+    while j < list.size(lines) {
+        l, _ = list.get_string(lines, j)
+        println("                ${l}")
+        j = j + 1
+    }
+    return 0
+}
+
+// _explain(file, forward, reverse) — what a build file is and does, read
+// from its text and the graph: its type, what it says it is for
+// (meta.desc), the builders it runs, whether it runs commands of its own,
+// and what it depends on and what depends on it. Read-only.
+_explain(file: string, forward: ptr, reverse: ptr) {
+    text, rerr = io.read_file(file)
+    if string.length(rerr) > 0 {
+        println("aeb explain: cannot read ${file}: ${rerr}")
+        return 1
+    }
+    println(file)
+    println("  type        ${infer_type(file)}   (label ${file_to_label(file)})")
+    lines = split_lines(text)
+    n = list.size(lines)
+    desc = ""
+    pkgs = ""
+    npkgs = 0
+    builders = ""
+    own = ""
+    i = 0
+    while i < n {
+        l, _ = list.get_string(lines, i)
+        if string.length(desc) == 0 { desc = _quoted_after(l, "desc(") }
+        // dep("...") with a ':' is a package, not a node: the same test
+        // bldr.dep and extract-deps make (npm:, git:, else Maven).
+        dq = _quoted_after(l, "dep(")
+        if string.length(dq) > 0 && string.index_of(dq, ":") >= 0 && string.starts_with(dq, "git:") == 0 {
+            if string.length(pkgs) > 0 { pkgs = string.concat(pkgs, "\n") }
+            kind = "maven"
+            if string.starts_with(dq, "npm:") == 1 { kind = "npm" }
+            pkgs = string.concat(pkgs, "${kind}  ${dq}")
+            npkgs = npkgs + 1
+        }
+        b = _builder_on(l)
+        if string.length(b) > 0 && string.contains(" ${builders},", " ${b},") == 0 {
+            if string.length(builders) > 0 { builders = string.concat(builders, ", ") }
+            builders = string.concat(builders, b)
+        }
+        t = string.trim(l)
+        if string.starts_with(t, "//") == 0 {
+            if string.contains(t, "os.system(") == 1 || string.contains(t, "os.exec(") == 1 || string.contains(t, "os.run") == 1 {
+                if string.length(own) > 0 { own = string.concat(own, ", ") }
+                own = string.concat(own, "line ${i + 1}")
+            }
+        }
+        i = i + 1
+    }
+    if string.length(desc) > 0 { println("  says        ${desc}") }
+    if string.length(builders) == 0 {
+        builders = "none (its edges are its contribution: a set)"
+        if string.length(own) > 0 { builders = "none" }
+    }
+    println("  builders    ${builders}")
+    if string.length(own) > 0 {
+        println("  commands    runs its own (os.system/os.exec/os.run at ${own}): read them, aeb cannot")
+    }
+    nd = _list_count(forward, file)
+    alld = list.size(_transitive(file, forward))
+    println("  deps        ${nd} direct, ${alld} in all")
+    if map.has(forward, file) == 1 {
+        fl, _ = map.get(forward, file)
+        _print_indented(fl)
+    }
+    if npkgs > 0 {
+        println("  packages    ${npkgs}, resolved at build time (not nodes)")
+        pl = split_lines(pkgs)
+        _print_indented(pl)
+    }
+    nr = _list_count(reverse, file)
+    allr = list.size(_transitive(file, reverse))
+    println("  dependents  ${nr} direct, ${allr} in all")
+    if map.has(reverse, file) == 1 {
+        rl, _ = map.get(reverse, file)
+        _print_indented(rl)
+    }
+    if alld > nd || allr > nr {
+        println("  (all of them: aeb deps ${file}, aeb rdeps ${file})")
+    }
+    return 0
+}
+
 main() {
     argc = aether_args_count()
     if argc < 3 {
-        println("Usage: aeb-query <edges-file> <query|owners|path|why> ...")
+        println("Usage: aeb-query <edges-file> <query|owners|path|why|explain> ...")
         exit(1)
     }
 
@@ -326,6 +482,14 @@ main() {
             _print_sorted_list(_transitive(arg, reverse))
         }
         return 0
+    }
+
+    if string.equals(mode, "explain") == 1 {
+        if argc < 4 {
+            println("Usage: aeb explain path/.build.ae")
+            exit(1)
+        }
+        exit(_explain(aether_args_get(3), forward, reverse))
     }
 
     if string.equals(mode, "owners") == 1 {

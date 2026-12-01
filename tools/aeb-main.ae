@@ -421,6 +421,15 @@ main() {
                 is_flag = 1
             }
         }
+        // deps / rdeps / explain <file>: read-only views of one node in the
+        // whole graph (aeb-query). Words like `owners` and `why`; the
+        // --spellings are accepted too.
+        if is_flag == 0 {
+            if string.equals(a4, "deps") == 1 || string.equals(a4, "rdeps") == 1 || string.equals(a4, "explain") == 1 {
+                flag = string.concat("--", a4)
+                is_flag = 1
+            }
+        }
         if is_flag == 0 {
             if string.equals(a4, "query") == 1 {
                 flag = "--query"
@@ -463,8 +472,25 @@ main() {
         flag_arg2 = aether_args_get(6)
     }
 
+    // An option aeb-main does not know is an error. It used to fall through
+    // to the whole-tree scan that modal flags use, so a mistyped
+    // `aeb --rdeps x` BUILT EVERYTHING. (The trampoline consumes its own
+    // options before this; what reaches here is aeb-main's.)
+    if string.length(flag) > 0 {
+        known = " --affected --changed-paths-from --deps --explain --graph --list --owners --path --preflight --prereqs --print-affected --query --rdeps --report --since --why --why-rebuilt "
+        if string.contains(known, " ${flag} ") == 0 {
+            println("aeb: unknown option ${flag}")
+            println("     graph views: aeb explain|deps|rdeps <file>, aeb query 'rdeps(<file>)', aeb owners|path|why ...")
+            println("     see README.md for the full list")
+            exit(2)
+        }
+    }
+
     // Query-style commands always need the whole scanned graph. They
     // are read-only; no target-mode dep closure or build/link step.
+    if string.equals(flag, "--deps") == 1 || string.equals(flag, "--rdeps") == 1 || string.equals(flag, "--explain") == 1 {
+        target = ""
+    }
     if string.equals(flag, "--query") == 1 {
         target = ""
     }
@@ -858,6 +884,34 @@ main() {
         qcmd = string.concat(qcmd, "'")
         rc_query = bldr._sh(qcmd)
         exit(rc_query)
+    }
+    if string.equals(flag, "--deps") == 1 || string.equals(flag, "--rdeps") == 1 || string.equals(flag, "--explain") == 1 {
+        verb = string.substring(flag, 2, string.length(flag))
+        if string.length(flag_arg) == 0 {
+            println("aeb: ${verb} needs a build file, e.g. `aeb ${verb} path/to/.build.ae`")
+            exit(1)
+        }
+        node = strip_trailing_slash(flag_arg)
+        if string.ends_with(node, ".ae") == 0 {
+            resolved_n, nerr = dir_node(node)
+            if nerr != "" {
+                println("error: ${nerr}")
+                exit(1)
+            }
+            node = resolved_n
+        }
+        if file.exists(string.concat("./", node)) == 0 {
+            println("error: ${node} not found")
+            exit(1)
+        }
+        vcmd = string.concat(aeb_query_bin, " ")
+        vcmd = string.concat(vcmd, edges_path)
+        if string.equals(verb, "explain") == 1 {
+            vcmd = string.concat(vcmd, " explain '${node}'")
+        } else {
+            vcmd = string.concat(vcmd, " query '${verb}(${node})'")
+        }
+        exit(bldr._sh(vcmd))
     }
     if string.equals(flag, "--owners") == 1 {
         if string.length(flag_arg) == 0 {
