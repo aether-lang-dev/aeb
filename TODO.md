@@ -2116,7 +2116,11 @@ debug / `--enable-preview` / `--module-path` / annotation processors /
 generated sources). `java.junit()` and `java.junit5()` cover the
 surefire core case. `java.shade()` builds classic fat JARs.
 `maven.resolve()` + `maven.classpath()` + `load_bom_file()` handle
-dependency resolution including BOM-managed versions.
+dependency resolution including BOM-managed versions; `maven_nodes(...)`
++ `aeb mvn add` + `--locked` keep the closure as hashed per-artifact
+nodes, with `dep_arbitration` for diamonds. The user-facing summary,
+including where real Maven is still invoked on purpose, is
+`docs/guides/java.md`.
 
 Below is what's still missing measured against mainstream Maven
 plugin grammars — grouped by how often a typical Java shop actually
@@ -2124,6 +2128,12 @@ needs each.
 
 1. tools/aeb-resolve.jar - maybe not check that it. Maybe  have is slimmer and source transitive deps from ~/.m2/repository using the manifest. If those transitive 
 deps are missing go get them and place them in there
+
+   (Status 2026-12-01: the resolver is now `tools/resolver/BldResolve.java`
+   on bld, built from source at a pinned commit until a bld release with
+   rife2/bld#99 is on Central, then back to `java.jar_pinned`. The
+   pinned-jar paths, `jar_pinned` / `mvn_repo` / `jar_maven`, already look
+   in aeb's content-addressed cache, then `~/.m2`, before fetching.)
 
 2. ~~maven should have its own aeb module~~ (done — `lib/maven/module.ae`)
 
@@ -2137,11 +2147,11 @@ deps are missing go get them and place them in there
 
 ### Tier 1 — every serious Java project needs these
 
-4. **Resources + resource filtering** (maven-resources-plugin). Copy
-   `src/main/resources` into the classpath, optionally substituting
-   `${project.version}` etc. Today `java.javac()` only sees `*.java`,
-   so properties / YAML / XML / SQL resources have no path onto the
-   classpath. DSL sketch:
+4. **Resource filtering** (maven-resources-plugin). Copying is done:
+   with `source_layout("maven idiomatic")`, `java.javac()` copies
+   `src/main/resources` onto the classpath. Still missing: other
+   resource dirs, and substituting `${project.version}` etc. DSL
+   sketch:
 
    ```aether
    java.javac() {
@@ -2151,9 +2161,10 @@ deps are missing go get them and place them in there
    }
    ```
 
-5. **Manifest / Main-Class** (maven-jar-plugin). Today plain `jar`
-   output has no manifest control. Needed for runnable JARs and
-   `-Multi-Release` headers. DSL sketch:
+5. **Manifest attributes** (maven-jar-plugin). `main_class(...)` is
+   done (`package_jar`, `thin_jar`), and `thin_jar` writes a
+   `Class-Path` from `class_path(...)`. Still missing: arbitrary
+   attributes and `Multi-Release`. DSL sketch:
 
    ```aether
    java.jar() {
@@ -2242,10 +2253,12 @@ deps are missing go get them and place them in there
 
 16. **maven-toolchains-plugin** equivalent. Pick one of several
     installed JDKs by vendor/version per module — multi-JDK builds
-    in a monorepo. Today aeb uses whatever `javac` is on PATH. This
-    is the same gap as the hermetic-toolchain item in
-    `docs/comparisons/aeb-vs-bazel.md`; if that gets resolved at the runner level
-    (hermetic-LLVM-style fetch + pin), this falls out.
+    in a monorepo. Mostly done: `select_jdk(...)` picks the compiling
+    JDK per module from those installed side by side (`/usr/lib/jvm`,
+    `/Library/Java/JavaVirtualMachines`), and `min_jdk` / `skip_below_jdk`
+    gate a running step on a JDK floor. Still missing: choosing by
+    vendor, and fetching a JDK that is not installed (that is the
+    hermetic-toolchain item in `docs/comparisons/aeb-vs-bazel.md`).
 
 17. **Profiles** (`<profile id="ci">`). Maven's environment-specific
     config switches. aeb has no profile concept. Could ride
@@ -2284,9 +2297,44 @@ deps are missing go get them and place them in there
 24. **Liquibase / Flyway**. DB migration tasks. Probably its own
     `db.migrate() { ... }` SDK rather than under Java.
 
+### Tier 6 — Maven plugins, Maven-side housekeeping
+
+25. **Run a Maven plugin goal as a step, outside the lifecycle.** The
+    rule from `docs/guides/java.md`: Maven may do a job, it may not
+    decide the order of jobs. Many items above (21 protobuf, 13 lint,
+    9 jacoco) could be covered for the long tail this way. A ladder,
+    cheapest first:
+    (a) where the plugin wraps a standalone tool (`protoc`, ANTLR,
+    `xjc`, the jacoco agent), call the tool directly, with a pure
+    command-string builder;
+    (b) otherwise generate a throwaway pom holding the plugin and its
+    `<configuration>`, and run `mvn <g>:<a>:<v>:<goal>` against it (no
+    lifecycle, no reactor; needs `mvn` for that step only);
+    (c) host mojos natively with no `mvn` only if (b) hurts: a mojo
+    expects MavenProject/MavenSession/Sisu injection, and a fake of
+    those is plugin-by-plugin fidelity work.
+    Two cross-cutting needs: plugins mutate the project model (add
+    source roots), which must map onto aeb setters such as
+    `generated_sources(...)`; and caching needs declared inputs and
+    outputs (`asks/declared-inputs-outputs-up-to-date-skip.md`). Home:
+    `lib/maven` (Kotlin/Scala builds use Maven plugins too), split to
+    `lib/mvnplugin` only if it grows. First slice: (b) on one real
+    plugin (protobuf or build-helper) in an itest.
+
+26. **Move the Maven-ecosystem builders out of `lib/java`.**
+    `mvn_project`, `mvn_repo`, `jar_maven`, `pom_maven`, `jar_bundle`
+    serve every JVM language but live in `lib/java` because Java was
+    first. Move to `lib/maven` with a deprecation period (the old names
+    forward), ideally alongside 25.
+
+27. **Back to a released bld.** When a bld release containing
+    rife2/bld#99 is on Maven Central, `tools/resolver/.build.ae` goes
+    back to `java.jar_pinned("com.uwyn.rife2:bld:<v>", "<sha256>")` and
+    `tools/resolver/bld-from-source.sh` is deleted.
+
 ### Suggested order if attacking this
 
-POM emission (10) → Resources (4) → Manifest (5) → Sources/Javadoc
+POM emission (10) → Resource filtering (4) → Manifest (5) → Sources/Javadoc
 (6) → Spring Boot repackage (7) → Surefire forking + XML reports (3)
 → Jacoco (9). That sequence unblocks "publishable library" and
 "runnable Spring Boot app" — the two shapes most Java itests in this

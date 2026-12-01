@@ -59,6 +59,7 @@ How to do a thing.
 - [bootstrap-from-source.md](guides/bootstrap-from-source.md) — bootstrapping aeb from source.
 - [aeb-host-vm-or-container-setup.md](guides/aeb-host-vm-or-container-setup.md) — setting up a host / VM / container for aeb duties.
 - [aeb-agent-operating.md](guides/aeb-agent-operating.md) — operating aeb-agent (running a remote build agent).
+- [java.md](guides/java.md) — Java in aeb: what aeb does itself, where it still calls Maven, where the code lives.
 - [maven-migration-guide.md](guides/maven-migration-guide.md) — migrating a Maven project to aeb.
 - [nx-migration-guide.md](guides/nx-migration-guide.md) — migrating an Nx monorepo to aeb.
 - [windows-cross-platform-notes.md](guides/windows-cross-platform-notes.md) — Windows cross-platform notes.
