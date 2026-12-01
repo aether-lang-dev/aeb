@@ -107,6 +107,12 @@ context-receiving function, so both work; `aeb(cap)` is the current
 convention. Don't migrate a regular Aether *program* (a `*_test.ae`, a CLI
 `main.ae`) — only dot-prefixed build *nodes* take `aeb(cap)`.
 
+Every build file in this tree, in google-monorepo-sim, and every one the
+Maven resolver generates (`aeb mvn add`) says `aeb(cap)` (migrated
+2026-12-01, 487 + 10 files). `main()` stays accepted for downstream repos,
+and the itest heredoc fixtures keep it deliberately so the legacy path
+stays exercised; do not add a new tracked build file with `main()`.
+
 ### Addressing a target on the CLI
 
 - `aeb path/to/.name.ae` — the primary form (a real file path).

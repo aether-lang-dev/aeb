@@ -37,7 +37,7 @@ _engine() {                        // podman if present, else docker
     return string.trim(out)
 }
 
-main() {
+aeb(cap) {
     bldr.build() {
         eng = _engine()
         name = "aeb-cldemo"

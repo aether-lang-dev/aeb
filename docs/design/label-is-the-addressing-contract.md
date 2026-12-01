@@ -94,7 +94,7 @@ running the file*. Precedent exists and is proven.
 import bldr
 import java
 
-main() {
+aeb(cap) {
     bldr.build() {
         dep("java/components/velar/.build.ae")   // the ONLY thing relating test→prod
         java.javac_test()

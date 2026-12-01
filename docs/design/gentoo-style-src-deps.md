@@ -74,7 +74,7 @@ But aeb **already has the exact node shape** — the typed-dep declaration files
 // libs/rust/registry/vendor/serde_json/.serde_json.crate.ae
 import bldr
 import rust
-main() {
+aeb(cap) {
     bldr.build() {
         rust.crate_registry("serde_json~1.0")   // declares HOW to source this dep
     }
@@ -91,7 +91,7 @@ shape resolving to source to compile**:
 // vendor/zlib/.zlib.src.ae  — a from-source dependency
 import bldr
 import c
-main() {
+aeb(cap) {
     bldr.build() {
         src.fetch("https://zlib.net/zlib-1.3.1.tar.gz",
                      "sha256:9a93b2b7df…")   // pinned, content-addressed

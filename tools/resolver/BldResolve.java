@@ -478,7 +478,7 @@ public class BldResolve {
                 if (!setters.isEmpty()) {
                     n.append("import java (").append(String.join(", ", setters)).append(")\n");
                 }
-                n.append("main() {\n    bldr.build() {\n").append(depLines);
+                n.append("aeb(cap) {\n    bldr.build() {\n").append(depLines);
                 String call = pomOnly
                         ? "java.pom_maven(\"" + coord + "\")"
                         : "java.jar_maven(\"" + coord + "\", \"" + sha + "\")";
@@ -527,7 +527,7 @@ public class BldResolve {
             String body = "// The default for " + ga + " wherever a classpath would hold more than one\n"
                     + "// version of it and no node closer to the leaf says otherwise.\n"
                     + "import bldr\nimport bldr (dep, dep_arbitration, and_not)\nimport java\n"
-                    + "main() {\n    bldr.build() {\n"
+                    + "aeb(cap) {\n    bldr.build() {\n"
                     + "        dep_arbitration(\"" + ga + "\", \"" + v + "\", and_not(\""
                     + String.join(", ", others) + "\"))\n"
                     + "        dep(\"" + nodeDir(into, chosen) + "/.jar.ae\")\n"

@@ -96,7 +96,7 @@ leaves are **toolchain tokens, not build files:**
 
 ```aether
 // bindings/zig/.build.ae
-main() {
+aeb(cap) {
     bldr.build() {
         dep("generators/zig/.build.ae")   // existing build edge
         prereq("zig:0.13")                 // NEW: a toolchain prerequisite

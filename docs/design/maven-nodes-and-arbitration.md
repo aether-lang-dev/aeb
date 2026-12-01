@@ -20,7 +20,7 @@ third_party/java/<group dirs>/<artifact>/<version>/.jar.ae
 import bldr
 import bldr (dep)
 import java
-main() {
+aeb(cap) {
     bldr.build() {
         dep("third_party/java/org/jboss/logging/jboss-logging/3.3.2.Final/.jar.ae")
         java.jar_maven("org.hibernate.common:hibernate-commons-annotations:5.1.2.Final", "<sha256>")

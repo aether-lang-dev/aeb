@@ -1234,7 +1234,7 @@ import c (sources, cflag)
 import std.os
 import std.string
 
-main() {
+aeb(cap) {
     host = os.getenv("HOST_OS")
     bldr.build() {
         c.compile() {
@@ -1807,7 +1807,7 @@ translate to GitHub Actions YAML, GitLab CI, TeamCity DSL, etc.
 ```aether
 import bldr
 import trigger
-main() {
+aeb(cap) {
     bldr.build() {
         trigger.cron("0 4 * * *")            // nightly
         trigger.vcs_change("main")           // on push to main
@@ -2366,7 +2366,7 @@ import bldr
 import kotlin
 import kotlin (main_class)
 
-main() {
+aeb(cap) {
     bldr.build() {
         dep(".build.ae")
         kotlin.assembly() {
@@ -2418,7 +2418,7 @@ import fetch (url, sha256, extract_to, strip_components)
 import c
 import c (sources, cflag, header_dir)
 
-main() {
+aeb(cap) {
     bldr.build() {
         fetch.archive() {
             url("https://github.com/fmtlib/fmt/archive/refs/tags/10.2.1.tar.gz")

@@ -32,7 +32,7 @@ to the `--changed-paths-from` (narrowed / affected-set) path.
 ```sh
 mkdir -p repro/app && cd repro
 cat > app/main.ae <<'EOF'
-main() { println("v1") }
+aeb(cap) { println("v1") }
 EOF
 cat > app/.build.ae <<'EOF'
 import bldr

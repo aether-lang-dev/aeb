@@ -23,7 +23,7 @@ import bldr
 import webhook
 import webhook (url, on, header)
 
-main() {
+aeb(cap) {
     bldr.build() {
         webhook.fire() {
             url("https://hooks.example/deploy?sha={{commit}}&br={{branch}}")
@@ -48,7 +48,7 @@ builders. It fires when that target finishes:
 
 ```aether
 // app/.dist.ae
-main() {
+aeb(cap) {
     bldr.build() {
         brew.formula() { ... }
         webhook.fire() {
@@ -66,7 +66,7 @@ ping. Name the file whatever you like:
 
 ```aether
 // deploy/.notify.ae
-main() {
+aeb(cap) {
     bldr.build() {
         dep("app/.tests.ae")
         dep("app/.dist.ae")
