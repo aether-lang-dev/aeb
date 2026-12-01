@@ -691,41 +691,43 @@ _resolve_libaether_dir(aether_dir: string) {
     return ""
 }
 
-// _assert_libaether_floor(libaether_dir) — enforce the Aether >= 0.681 FLOOR on
-// the archive that will actually be LINKED, not just the compiler version. The
-// orchestrator's generated C references os_arch_raw (from os.arch(), an 0.681
-// primitive) whenever a node uses it — e.g. aether.emit_binary_package — so a
-// pre-0.681 libaether.a fails the whole fan-out link with a raw
-// `undefined reference to os_arch_raw`. This turns that cryptic failure into a
-// legible floor error that names the exact stale archive.
+// _assert_libaether_floor(libaether_dir, aether_dir, toolchain) — the archive
+// that will actually be LINKED must be the compiler's own release.
 //
-// WHY HERE, not the compiler-version check in the trampoline: a box can have a
-// >= 0.681 `ae` beside a STALE libaether.a (servirtium-vcr hit exactly this — a
-// 0.695 ae, but an older <prefix>/lib/aether/libaether.a left by a prior install
-// shadowing the current <prefix>/lib/libaether.a). The compiler passes the
-// version gate; the LINK is what's stale. So the floor must be asserted on the
-// resolved archive. os_arch_raw is the 0.681 marker symbol; it appears in the
-// archive's symbol table (grep the file — no nm dependency, works on Windows).
-_assert_libaether_floor(libaether_dir: string) {
+// A box can have a current `ae` beside a STALE libaether.a (servirtium-vcr hit
+// exactly this: a 0.695 ae, but an older <prefix>/lib/aether/libaether.a left
+// by a prior install shadowing the current <prefix>/lib/libaether.a). The
+// compiler passes every version gate; the LINK is what's stale, and it fails
+// with a raw `undefined reference to aether_*` that names nothing. Installed
+// archives carry their release ("0.927.0"), so the check is "does the linked
+// archive name the compiler's version" (grep the file: no nm dependency,
+// works on Windows). The launcher (`aeb`) makes the same check before it
+// builds its helpers, which link the same archive first; this one still
+// matters when a release bundle's prebuilt helpers skip that rebuild. Skipped
+// for a dev tree's archive beside aetherc in build/ (compiler and archive
+// there are rebuilt separately, and ae skips it too) and when the toolchain
+// version is unknown. Was: a test for os_arch_raw, the 0.681 marker, which
+// said nothing about archives between 0.681 and the floor.
+_assert_libaether_floor(libaether_dir: string, aether_dir: string, toolchain: string) {
     if string.length(libaether_dir) == 0 { return } // resolution failed — caller already diagnoses
+    if string.equals(libaether_dir, aether_dir) == 1 { return } // dev tree
     lib_a = string.concat(libaether_dir, "/libaether.a")
     if fs.exists(lib_a) == 0 { return }
-    // grep -c counts matching lines; a symbol table entry for os_arch_raw shows
-    // up as a plain string in the .a. -a treats the archive as text (it has NULs).
-    out, _e = _sh_capture_link(string.concat("grep -a -c os_arch_raw '", string.concat(lib_a, "' 2>/dev/null")))
+    // toolchain is "<aetherc path> (<version>)"
+    op = string.index_of(toolchain, " (")
+    if op < 0 || string.ends_with(toolchain, ")") == 0 { return }
+    ver = string.substring(toolchain, op + 2, string.length(toolchain) - 1)
+    if string.length(ver) == 0 { return }
+    out, _e = _sh_capture_link(string.concat(string.concat(string.concat("grep -a -c -F '", ver), "' '"), string.concat(lib_a, "' 2>/dev/null")))
     n = string.trim(out)
     if string.length(n) == 0 { return } // grep unavailable — don't false-positive; the link still catches a real miss
-    // Aether `==` is not string value comparison — use string.equals (a bare
-    // `n == "0"` is always false even when n is "0"; the local-shadows/`==`
-    // string-compare footgun this codebase avoids everywhere with string.equals).
+    // Aether `==` is not string value comparison — use string.equals.
     if string.equals(n, "0") == 1 {
-        println("aeb: the Aether runtime archive being linked is older than the 0.681 floor.")
-        println(string.concat("aeb:   ", string.concat(lib_a, " has no os_arch_raw (an Aether 0.681 primitive).")))
-        println("aeb:   aeb (and any node using os.arch(), e.g. aether.emit_binary_package) needs")
-        println("aeb:   Aether >= 0.681. Your `ae` may be newer while THIS archive is a stale")
-        println("aeb:   leftover from an older install shadowing the current one.")
-        println("aeb:   Fix: reinstall the toolchain (or remove the stale libaether.a) so the")
-        println("aeb:   linked archive matches your `ae`. See <prefix>/lib/aether/ vs <prefix>/lib/.")
+        println("aeb: the Aether runtime archive being linked is not from its compiler's release.")
+        println("aeb:   aetherc ${ver}, but ${lib_a} does not name ${ver}.")
+        println("aeb:   Every link against it fails with undefined references to aether_*.")
+        println("aeb:   It is likely an older install's leftover shadowing the current one")
+        println("aeb:   (see <prefix>/lib/aether/ vs <prefix>/lib/): remove it, or reinstall Aether.")
         exit(2)
     }
 }
@@ -921,10 +923,10 @@ main() {
     esuf = _exe_suffix_link()
     aetherc = string.concat(string.concat(aether_dir, "/aetherc"), esuf)
     libaether_dir = _resolve_libaether_dir(aether_dir)
-    // 0.681 FLOOR on the archive that will be linked (catches a stale libaether.a
-    // beside a current `ae` — the servirtium-vcr case — before the orchestrator
-    // link fails with a cryptic `undefined reference to os_arch_raw`).
-    _assert_libaether_floor(libaether_dir)
+    // The archive that will be linked must be the compiler's release (a stale
+    // libaether.a beside a current `ae`, the servirtium-vcr case, fails the
+    // orchestrator link with a wall of `undefined reference to aether_*`).
+    _assert_libaether_floor(libaether_dir, aether_dir, toolchain)
 
     // PATH-style --lib for the per-file + orchestrator aetherc compiles.
     // <aeb_lib> resolves the shipped/consumer SDK modules; appending the

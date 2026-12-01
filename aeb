@@ -383,6 +383,32 @@ while [ "$_aeb_i" -lt 3 ]; do
 done
 AETHER="$_aeb_ae_abs"
 export AETHER
+# The runtime archive the toolchain links must be the compiler's own release.
+# A leftover <prefix>/lib/aether/libaether.a from an older install shadows the
+# current <prefix>/lib/libaether.a (ae and aeb-link both look there first), and
+# then the first thing linked against it, aeb's own helpers, fails with a wall
+# of `undefined reference to aether_*` that names nothing useful (servirtium-vcr,
+# 2026-09-19). aeb-link's own guard ran too late to say so: the helpers are
+# built before it. Installed archives carry their release ("0.927.0"); a dev
+# tree's build/ is skipped, as ae skips it (compiler and archive there are
+# rebuilt separately and need not agree). itests/libaether-floor-guard.sh.
+_aeb_tc_archive=""
+if [ -n "$_aeb_tc_path" ] && [ -n "$_aeb_tc_ver" ]; then
+    _aeb_d="$(dirname "$_aeb_tc_path")"
+    for _aeb_a in "$_aeb_d/../lib/aether/libaether.a" "$_aeb_d/../lib/libaether.a"; do
+        if [ -f "$_aeb_a" ]; then _aeb_tc_archive="$_aeb_a"; break; fi
+    done
+fi
+if [ -n "$_aeb_tc_archive" ] && ! grep -a -q -F "$_aeb_tc_ver" "$_aeb_tc_archive" 2>/dev/null; then
+    _aeb_av=$(grep -a -o -E '0\.[0-9]{3}\.[0-9]+' "$_aeb_tc_archive" 2>/dev/null | sed -n 1p || true)
+    _aeb_ap="$(cd "$(dirname "$_aeb_tc_archive")" && pwd)/libaether.a"
+    echo "aeb: the Aether runtime archive this toolchain links is not from its compiler's release:" >&2
+    echo "aeb:   aetherc      $_aeb_tc_ver  $_aeb_tc_path" >&2
+    echo "aeb:   libaether.a  ${_aeb_av:-older than 0.800 (no release named in it)}  $_aeb_ap" >&2
+    echo "aeb:   every build would fail to link (undefined reference to aether_*)." >&2
+    echo "aeb:   It is likely an older install's leftover: remove it, or reinstall Aether." >&2
+    exit 2
+fi
 # The identity of this toolchain, which the helper tools aeb builds for itself
 # are stamped with (aeb_fresh below, tools/aebfresh): the aetherc it resolves,
 # else (an ae too old to say) its own version line.

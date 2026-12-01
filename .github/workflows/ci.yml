@@ -160,10 +160,10 @@ jobs:
       # edit to such a module rebuilds instead of restoring a stale binary.
       - name: import-closure cache smoke
         run: itests/import-closure-cache-smoke.sh
-      # Aether >= 0.681 floor is enforced on the libaether.a aeb-link LINKS, so a
-      # stale archive beside a current ae fails with a legible floor error rather
-      # than a cryptic `undefined reference to os_arch_raw` (servirtium-vcr).
-      - name: libaether 0.681 floor guard
+      # A stale libaether.a beside a current ae (an older install's leftover in
+      # lib/aether/) is refused before anything links, naming both releases,
+      # not left to a wall of `undefined reference to aether_*` (servirtium-vcr).
+      - name: stale libaether.a refused
         run: itests/libaether-floor-guard.sh
       # A symlinked ae (`ae version use`, ~/.local/bin -> ~/.aether/current/bin)
       # is followed to its install, so a stale older install beside the symlink

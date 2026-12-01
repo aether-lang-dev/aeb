@@ -1,26 +1,30 @@
 #!/usr/bin/env bash
-# itests/libaether-floor-guard.sh — the Aether >= 0.681 floor is enforced on the
-# libaether.a that aeb-link actually LINKS, not just the compiler version.
+# itests/libaether-floor-guard.sh — a stale libaether.a beside a current `ae`
+# is refused up front, naming both releases and the archive, not left to fail
+# the link with a wall of `undefined reference to aether_*`.
 #
 # The bug this guards (servirtium-vcr, 2026-09-19): a box had a current `ae`
-# (0.695, has os_arch_raw) beside a STALE <prefix>/lib/aether/libaether.a (an
-# older install's leftover, no os_arch_raw) shadowing the current
-# <prefix>/lib/libaether.a. aeb-link probes lib/aether/ first (mirroring ae.c),
-# so it linked the stale archive; any node using os.arch() (e.g.
-# aether.emit_binary_package) then failed the whole fan-out orchestrator link
-# with a cryptic `undefined reference to os_arch_raw`. aeb-link now checks the
-# resolved archive for os_arch_raw (the 0.681 marker) and, if absent, fails early
-# with a legible floor error naming the stale path — exit 2, before the link.
+# beside a STALE <prefix>/lib/aether/libaether.a (an older install's leftover)
+# shadowing the current <prefix>/lib/libaether.a. ae and aeb-link both look in
+# lib/aether/ first, so everything linked the stale archive. The guard used to
+# live only in aeb-link and test for os_arch_raw (the 0.681 marker), but aeb
+# builds its own helpers against the same archive BEFORE aeb-link runs, so
+# those failed first with raw undefined references and the guard never spoke.
+# Now the launcher checks that the archive names the compiler's release before
+# building anything, and aeb-link makes the same check on the archive it links.
 #
-# This test synthesises that exact divergence from the installed toolchain: a
-# full copy of the current ae install, with its lib/aether/libaether.a replaced
-# by a pre-0.681 archive, and asserts (1) the floor error fires with the right
-# text, and (2) a correct install does NOT false-trigger.
-#
-# Needs a pre-0.681 libaether.a to stage the stale copy; if none is installed
-# under ~/.aether/versions, the "stale" leg SKIPs (the happy-path leg still runs).
+# The test builds a fake install from the toolchain root `ae` actually resolves
+# (only its bin/ lib/ share/ include/: a copied `current` symlink would send
+# `ae` back to the real install), stages an older release's libaether.a as
+# lib/aether/libaether.a, and asserts:
+#   1. the build is refused, exit 2, naming the archive and the compiler's
+#      release, with no undefined-reference wall;
+#   2. a correct install builds, and is not refused.
+# The stale leg SKIPs when no older release's archive is installed under
+# ~/.aether/versions or ~/.cache/aeb/toolchain.
 #
 # Usage: AEB=/path/to/aeb AETHER=/path/to/ae ./itests/libaether-floor-guard.sh
+#        (KEEP=1 leaves the work dir behind for a look.)
 # Exit: 0 if the guard behaves correctly (or skipped), 1 otherwise.
 
 set -u
@@ -31,83 +35,81 @@ AETHER="${AETHER:-ae}"
 export AETHER
 if [ ! -x "$AEB" ]; then echo "error: aeb not found at '$AEB' (set \$AEB)" >&2; exit 1; fi
 if ! command -v "$AETHER" >/dev/null 2>&1; then echo "error: '$AETHER' not found (set \$AETHER)" >&2; exit 1; fi
+unset AETHER_HOME
 
 FAILURES=0
 pass() { echo "  PASS: $1"; }
 fail() { echo "  FAIL: $1"; FAILURES=$((FAILURES + 1)); }
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+trap '[ -n "${KEEP:-}" ] || rm -rf "$WORK"' EXIT
 
-# Resolve the real toolchain prefix from the ae on PATH.
-AE_BIN="$(command -v "$AETHER")"
-AE_DIR="$(dirname "$AE_BIN")"
-PREFIX="$(cd "$AE_DIR/.." && pwd)"
+# The toolchain root and release `ae` resolves.
+TC_LINE="$("$AETHER" --version 2>/dev/null | sed -n 's/^aetherc:[[:space:]]*//p' | sed -n 1p)"
+TC_PATH="${TC_LINE% (*}"
+TC_VER="${TC_LINE##* (}"; TC_VER="${TC_VER%)}"
+ROOT="$(cd "$(dirname "$TC_PATH")/.." && pwd)"
+echo "toolchain: $TC_VER at $ROOT"
 
-# A node that uses os.arch() (via aether.emit_binary_package) so the orchestrator
-# references os_arch_raw, plus one extra leaf to force a real fan-out.
 mk_repo() {
-  local d="$1"; mkdir -p "$d/core" "$d/leaf1"
+  local d="$1"; mkdir -p "$d/.aeb" "$d/core" "$d/leaf1"
+  ( cd "$d" && git init -q . 2>/dev/null )
   printf 'exports(hello)\nhello() -> string { return "x" }\n' > "$d/core/greet.ae"
   cat > "$d/core/.build.ae" <<'EOF'
 import bldr
 import aether
-import aether (source, output, stem, release_tag)
+import aether (source, output)
 aeb(cap) {
   bldr.build() {
     aether.shared_lib() { source("greet.ae") output("libgreet.so") }
-    aether.emit_binary_package() { source("greet.ae") output("libgreet.so") stem("greet") release_tag("v0.1.0") }
   }
 }
 EOF
-  printf 'import bldr\nimport bash\naeb(cap) { bldr.build() { bash.test() { script("echo ok") } } }\n' > "$d/leaf1/.build.ae"
+  printf 'echo ok\n' > "$d/leaf1/ok.sh"
+  printf 'import bldr\nimport bash\naeb(cap) { bldr.build() { bash.test() { script("ok.sh") } } }\n' > "$d/leaf1/.build.ae"
 }
 
-# --- Locate a pre-0.681 libaether.a to serve as the stale copy. ---
+# --- An older release's archive to stage as the stale copy. ---
 STALE_A=""
-for v in "$HOME"/.aether/versions/v0.6[0-7][0-9].0 "$HOME"/.aether/versions/v0.680.0; do
-  cand="$v/lib/libaether.a"
-  if [ -f "$cand" ] && ! grep -a -q os_arch_raw "$cand" 2>/dev/null; then STALE_A="$cand"; break; fi
+for cand in "$HOME"/.aether/versions/v*/lib/libaether.a "$HOME"/.cache/aeb/toolchain/aether-*/lib/libaether.a; do
+  [ -f "$cand" ] || continue
+  if ! grep -a -q -F "$TC_VER" "$cand" 2>/dev/null; then STALE_A="$cand"; break; fi
 done
 
-# --- 1. Stale archive → clear floor error (the servirtium-vcr case). ---
+# --- 1. A stale archive is refused up front. ---
 if [ -z "$STALE_A" ]; then
-  echo "  SKIP: no pre-0.681 libaether.a installed to stage the stale copy"
+  echo "  SKIP: no older release's libaether.a installed to stage the stale copy"
 else
-  FAKE="$WORK/prefix"
-  cp -a "$PREFIX" "$FAKE"
+  echo "stale copy: $STALE_A"
+  FAKE="$WORK/prefix"; mkdir -p "$FAKE"
+  for sub in bin lib share include; do [ -e "$ROOT/$sub" ] && cp -a "$ROOT/$sub" "$FAKE/"; done
   mkdir -p "$FAKE/lib/aether"
   cp "$STALE_A" "$FAKE/lib/aether/libaether.a"   # stale nested archive shadows the flat one
   mk_repo "$WORK/repo_stale"
-  export AETHER_HOME="$WORK/h_stale"; mkdir -p "$AETHER_HOME"
   LOG="$WORK/stale.log"
   ( cd "$WORK/repo_stale" && AETHER="$FAKE/bin/ae" "$AEB" --scan '.build.ae' ) >"$LOG" 2>&1
   RC=$?
-  if grep -qi "older than the 0.681 floor" "$LOG" && grep -qi "os_arch_raw" "$LOG" && [ "$RC" -ne 0 ]; then
-    pass "stale libaether.a → clear 0.681-floor error (exit $RC), not a raw undefined-reference"
-  elif grep -qi "undefined reference to .os_arch_raw" "$LOG"; then
-    fail "stale archive reached the raw link error — the floor guard did not fire"; tail -6 "$LOG" | sed 's/^/    /'
+  if [ "$RC" = 2 ] && grep -q "not from its compiler's release" "$LOG" && grep -q "$TC_VER" "$LOG" \
+     && grep -q "$FAKE/lib/aether/libaether.a" "$LOG"; then
+    pass "stale libaether.a refused (exit 2), naming $TC_VER and the archive"
   else
-    fail "unexpected outcome for the stale-archive case (rc=$RC)"; tail -10 "$LOG" | sed 's/^/    /'
+    fail "stale archive not refused as expected (rc=$RC)"; tail -10 "$LOG" | sed 's/^/    /'
   fi
+  # a linker's own line quotes the symbol: undefined reference to `aether_...'
+  if ! grep -q "undefined reference to \`" "$LOG"; then pass "no undefined-reference wall"
+  else fail "the build reached the link: $(grep -c 'undefined reference to `' "$LOG") undefined references"; fi
 fi
 
-# --- 2. A correct install must NOT false-trigger the floor error. ---
+# --- 2. A correct install builds, and is not refused. ---
 mk_repo "$WORK/repo_ok"
-export AETHER_HOME="$WORK/h_ok"; mkdir -p "$AETHER_HOME"
 LOG2="$WORK/ok.log"
 ( cd "$WORK/repo_ok" && "$AEB" --scan '.build.ae' ) >"$LOG2" 2>&1
-if grep -qi "0.681 floor" "$LOG2"; then
-  fail "correct install FALSE-triggered the floor error"; grep -i floor "$LOG2" | sed 's/^/    /'
-elif [ -f "$WORK/repo_ok/target/_ae_build_all" ]; then
-  pass "correct install links the orchestrator (no false floor trigger)"
+RC2=$?
+if grep -q "not from its compiler's release" "$LOG2"; then
+  fail "correct install was refused"; grep -A3 "not from" "$LOG2" | sed 's/^/    /'
+elif [ "$RC2" = 0 ]; then
+  pass "correct install builds (exit 0)"
 else
-  # If it failed for another reason (e.g. no os_arch_raw at all in this toolchain),
-  # only fail if it was the floor path; otherwise the toolchain itself is < 0.681.
-  if grep -qi "undefined reference to .os_arch_raw" "$LOG2"; then
-    fail "correct-install leg hit os_arch_raw undefined — toolchain libaether.a itself is stale?"; tail -6 "$LOG2" | sed 's/^/    /'
-  else
-    pass "correct install did not false-trigger the floor error (orchestrator outcome aside)"
-  fi
+  fail "correct install: exit $RC2"; tail -10 "$LOG2" | sed 's/^/    /'
 fi
 
 echo

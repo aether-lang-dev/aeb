@@ -59,6 +59,14 @@ authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
 
 ### Fixed
 
+- **A stale `libaether.a` beside a current `ae` is refused up front**, naming
+  the compiler's release and the archive, instead of failing with hundreds of
+  `undefined reference to aether_*` lines. The old guard lived in aeb-link and
+  could never fire: aeb builds its own helpers against the same archive first,
+  and those failed with the raw link errors (605 of them in the test). The
+  launcher now checks, before building anything, that the installed archive
+  names the compiler's release (a dev tree's `build/` is not checked, as `ae`
+  does not check it), and aeb-link makes the same check on what it links.
 - **`--sbom-json` reads Maven coordinates from current build files.** It
   looked only for the retired `dep(b, "...")` form, so it found none in a
   build file written since the b-free DSL.
