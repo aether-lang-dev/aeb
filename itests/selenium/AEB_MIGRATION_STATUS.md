@@ -94,7 +94,7 @@ target declares deps via Bazel labels like
 
 aeb's `lib/java` + `lib/maven` SDK pair handles the same problem
 through a different mechanism: a `.bom.ae` declares the BOM and
-repositories, then `build.dep(b, "org.coord:artifact")` routes to
+repositories, then `build.dep(b, "maven:org.coord:artifact")` routes to
 Maven; `build.dep(b, "../sibling/.build.ae")` routes to internal
 file-path deps. The model is equivalent, the **translation** is
 mechanical:
@@ -111,9 +111,9 @@ mechanical:
 
 | Leaf | Pattern | Sources | Externals |
 |------|---------|---------|-----------|
-| `status/.build.ae`        | inline `dep(b, "g:a:v")` | 2 | jspecify |
-| `io/.build.ae`            | `load_bom_file` + inline `dep(b, "g:a:v")` | 7 | jspecify |
-| `grid/jmx/.build.ae`      | `load_bom_file` + inline `dep(b, "g:a:v")` | 5 | jspecify |
+| `status/.build.ae`        | inline `dep(b, "maven:g:a:v")` | 2 | jspecify |
+| `io/.build.ae`            | `load_bom_file` + inline `dep(b, "maven:g:a:v")` | 7 | jspecify |
+| `grid/jmx/.build.ae`      | `load_bom_file` + inline `dep(b, "maven:g:a:v")` | 5 | jspecify |
 
 The new `java/selenium-deps.bom.ae` file is the hand-authored
 **pin set** for selenium-java's headline third-party coords (18

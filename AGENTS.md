@@ -156,6 +156,17 @@ hidden behind macro expansion. Three points worth knowing:
    time; the DAG is built entirely from textual extraction *before*
    any `.ae` file runs. Like `BUILD` rules, deps are data, not
    procedure.
+4. **What a `dep()` string names is `lib/depspec`'s to say, and nobody
+   else's.** A path (file or directory) is an edge; a package names its
+   ecosystem as a scheme (`maven:`, `npm:`, `git:`; `nuget:`/`cargo:`/
+   `pypi:` reserved and refused until an SDK reads them). A bare `g:a:v`
+   is an error naming the fix — no back-compat, decided 2026-12-01. The
+   rule used to be "has a colon, so Maven", written out separately in
+   bldr.dep, extract-deps, mvngraph.is_coord, the resolver's `.bom.ae`
+   reader and aeb-sbom; a NuGet id would have been read as Maven. Every
+   reader now calls `depspec.kind/body/problem`. A new ecosystem is a row
+   in `depspec.schemes()` plus the SDK that reads it — not another
+   `if index_of(s, ":")` somewhere.
 
 ## How to anchor aeb against build systems you already know
 

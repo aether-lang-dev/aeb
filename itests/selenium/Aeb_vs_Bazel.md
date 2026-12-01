@@ -53,7 +53,7 @@ sub-dialect), each calling the real toolchain via `os.system`. The
 SDK pattern looks the same across languages:
 
 ```
-java.javac()       { release("17")     dep("g:a:v") }
+java.javac()       { release("17")     dep("maven:g:a:v") }
 ruby.gem()         { gemspec("foo.gemspec") }
 pnpm.run("lint")
 dotnet.build_project_existing()

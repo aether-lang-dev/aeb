@@ -27,6 +27,7 @@ import std.zip
 import std.strarr
 import std.strbuilder
 import mvngraph
+import depspec
 
 // --- Session (shared across all modules in one build) ---
 
@@ -386,12 +387,14 @@ build(s: @keep ptr, label: string) {
 //                dep("java/components/vowelbase")   // a directory: the one
 //                                                   // build file in it, or a
 //                                                   // refusal naming several
-// Maven deps:    dep(b, "org.springframework.boot:spring-boot-starter:3.4.4")
-//                dep(b, "org.springframework.data:spring-data-keyvalue")  // version from BOM
-// npm deps:      dep(b, "npm:@angular/core:11.2.4")
+// Maven deps:    dep("maven:org.springframework.boot:spring-boot-starter:3.4.4")
+//                dep("maven:org.springframework.data:spring-data-keyvalue")  // version from BOM
+// npm deps:      dep("npm:@angular/core:11.2.4")
+// Another repo:  dep("git:github.com/u/r@v1#dir:name")
 //
-// Maven coordinates contain colons; module paths use slashes.
-// npm deps start with "npm:".
+// What a string names is lib/depspec's to say (kind/body/problem), the same
+// rule extract-deps applies when it draws the graph. A package always names
+// its ecosystem; a bare "g:a:v" fails the node with the fix.
 
 dep(_ctx: ptr, path_str: string): int {
     // _ctx is injected from the enclosing `build() { }` block (Shape A) or passed
@@ -400,23 +403,22 @@ dep(_ctx: ptr, path_str: string): int {
     // re-visited node's block is inert, matching the old `if b == 0 { return 0 }`.
     if _ctx == 0 { return 0 }
     ctx = _ctx
-    // Check for npm: prefix first
-    npm_prefix = string.index_of(path_str, "npm:")
-    if npm_prefix == 0 {
+    problem = depspec.problem(path_str)
+    if string.length(problem) > 0 {
+        fail(ctx, problem)
+        return 1
+    }
+    k = depspec.kind(path_str)
+    if string.equals(k, "npm") == 1 {
         npm_deps, _ = map.get(ctx, "npm_deps")
-        // Strip "npm:" prefix, store as "pkg:version"
-        pkg_spec = string.substring(path_str, 4, string.length(path_str))
-        _e = list.add(npm_deps, pkg_spec)
+        _e = list.add(npm_deps, depspec.body(path_str))
         return 0
     }
-    // git: coordinate — the go-get-alike. MUST be checked BEFORE the maven ':'
-    // test below, since a git coordinate is full of colons (the `git:` prefix,
-    // the `dir:name` synonym). Fetches the repo (pinned), resolves the synonym
+    // git: — the go-get-alike. Fetches the repo (pinned), resolves the synonym
     // to a `.ae` target in the fetched tree, and registers THAT resolved local
     // path as an ordinary dep — so the rest of the build treats it like any
     // local dep. See asks/dep-git-coordinate.md.
-    git_prefix = string.index_of(path_str, "git:")
-    if git_prefix == 0 {
+    if string.equals(k, "git") == 1 {
         resolved = _git_dep(ctx, path_str)
         if string.length(resolved) > 0 {
             deps, _ = map.get(ctx, "deps")
@@ -424,17 +426,13 @@ dep(_ctx: ptr, path_str: string): int {
         }
         return 0
     }
-    colon = string.index_of(path_str, ":")
-    if colon >= 0 {
+    if string.equals(k, "maven") == 1 {
         maven_deps, _ = map.get(ctx, "maven_deps")
-        _e1 = list.add(maven_deps, path_str)
-    } else {
-        deps, _ = map.get(ctx, "deps")
-        _e2 = list.add(deps, path_str)
+        _e1 = list.add(maven_deps, depspec.body(path_str))
+        return 0
     }
-    // Explicit tail return: `: int` (so a node ending in bldr.dep(b, …) — a
-    // valid tail shape — returns a real 0, not garbage) requires every path to
-    // return; the early npm:/git: paths already do.
+    deps, _ = map.get(ctx, "deps")
+    _e2 = list.add(deps, path_str)
     return 0
 }
 
@@ -5640,7 +5638,7 @@ _root_relative(root: string, p: string) {
 
 // maven_nodes("third_party/java") — this node keeps its Maven artifacts as
 // build files under that directory (relative to the project root), one per
-// artifact with its jar's sha256: a dep("group:artifact:version") is that
+// artifact with its jar's sha256: a dep("maven:group:artifact:version") is that
 // artifact's node. The same line in a .bom.ae says it for every node that
 // loads the file. With no such line a coordinate is resolved at build time
 // by lib/maven, as before. tools/aebmvn reads the same line for the graph.
@@ -5651,7 +5649,7 @@ maven_nodes(_ctx: ptr, d: string): int {
 }
 
 // _maven_coords_to_deps(ctx) — once per node, in a project that keeps Maven
-// nodes: every coordinate this node named with dep("g:a[:v]"), and every one
+// nodes: every coordinate this node named with dep("maven:g:a[:v]"), and every one
 // in the .bom.ae files it loaded, becomes a dep on that artifact's node. A
 // version-less one takes its version from the checked-in record of what the
 // loaded BOMs manage. The .bom.ae files' dep_arbitration lines become this
@@ -5705,7 +5703,12 @@ _maven_coords_to_deps(ctx: ptr) {
                 bdi = 0
                 while bdi < bdn {
                     d = string.array_get(bd, bdi)
-                    if mvngraph.is_coord(d) == 1 { _a0 = list.add(maven_deps, string.concat(d, "")) }
+                    dp = depspec.problem(d)
+                    if string.length(dp) > 0 {
+                        fail(ctx, "${bf}: ${dp}")
+                        return 1
+                    }
+                    if string.equals(depspec.kind(d), "maven") == 1 { _a0 = list.add(maven_deps, string.concat(depspec.body(d), "")) }
                     bdi = bdi + 1
                 }
                 string.array_free(bd)

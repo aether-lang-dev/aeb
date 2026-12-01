@@ -15,6 +15,7 @@ import std.io
 import std.os
 import std.list
 import std.map
+import depspec
 
 // Shared with the other graph-walking tool — one canonical copy.
 // NB _walk_dirname returns "" (not ".") at the top; that is the
@@ -388,14 +389,17 @@ _explain(file: string, forward: ptr, reverse: ptr) {
     while i < n {
         l, _ = list.get_string(lines, i)
         if string.length(desc) == 0 { desc = _quoted_after(l, "desc(") }
-        // dep("...") with a ':' is a package, not a node: the same test
-        // bldr.dep and extract-deps make (npm:, git:, else Maven).
+        // A package, not a node: lib/depspec says which, as bldr.dep and
+        // extract-deps do.
         dq = _quoted_after(l, "dep(")
-        if string.length(dq) > 0 && string.index_of(dq, ":") >= 0 && string.starts_with(dq, "git:") == 0 {
+        dk = depspec.kind(dq)
+        if string.length(dq) > 0 && string.equals(dk, "path") == 0 && string.equals(dk, "git") == 0 {
             if string.length(pkgs) > 0 { pkgs = string.concat(pkgs, "\n") }
-            kind = "maven"
-            if string.starts_with(dq, "npm:") == 1 { kind = "npm" }
-            pkgs = string.concat(pkgs, "${kind}  ${dq}")
+            if string.equals(dk, "unknown") == 1 {
+                pkgs = string.concat(pkgs, "??     ${dq}   (${depspec.problem(dq)})")
+            } else {
+                pkgs = string.concat(pkgs, "${dk}  ${depspec.body(dq)}")
+            }
             npkgs = npkgs + 1
         }
         b = _builder_on(l)

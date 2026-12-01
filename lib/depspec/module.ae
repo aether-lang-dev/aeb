@@ -1,0 +1,86 @@
+// depspec — what a dep("...") string names. The one place that decides.
+//
+// A dep() string is either a PATH to another build file (or the directory
+// holding one), which is an edge of the graph, or a PACKAGE from an
+// ecosystem, which a language SDK resolves at build time and which is not a
+// node. A package always says which ecosystem, as a scheme:
+//
+//     dep("lib/core/.build.ae")              path (a build file)
+//     dep("lib/core")                        path (the build file in it)
+//     dep("maven:org.slf4j:slf4j-api:2.0.13")   Maven coordinate
+//     dep("npm:@angular/core:11.2.4")        npm package
+//     dep("git:github.com/u/r@v1#dir:name")  a build file in another repo
+//
+// Before this, "contains a colon" meant Maven, and the rule was written out
+// in four places (bldr.dep, extract-deps, mvngraph.is_coord, the resolver's
+// .bom.ae reader) that each had to agree. A NuGet id with a version would
+// have been taken for a Maven coordinate without a word. Now a bare
+// coordinate is an error that says which scheme to add, and a new ecosystem
+// is one row in schemes() plus the SDK that reads it.
+//
+// Pure text in, text out: tests/test_depspec.ae checks it directly.
+
+import std.string
+
+exports(schemes, kind, body, problem)
+
+// schemes() — every scheme a dep() may carry, space-separated. The ones an
+// SDK reads today come first; the rest are reserved so the words cannot
+// drift, and refused (problem()) until an SDK reads them.
+schemes() {
+    return "maven npm git nuget cargo pypi"
+}
+
+// _read_today(k) — 1 for a scheme an aeb SDK reads now.
+_read_today(k: string) {
+    if string.equals(k, "maven") == 1 { return 1 }
+    if string.equals(k, "npm") == 1 { return 1 }
+    if string.equals(k, "git") == 1 { return 1 }
+    return 0
+}
+
+// kind(s) — "path", one of schemes(), or "unknown" (a colon with no scheme
+// this knows, which problem() explains).
+kind(s: string) {
+    colon = string.index_of(s, ":")
+    if colon < 0 { return "path" }
+    // A Windows drive path, C:/x or C:\x, is a path.
+    if colon == 1 && string.length(s) > 2 {
+        c = string.substring(s, 2, 3)
+        if string.equals(c, "/") == 1 || string.equals(c, "\\") == 1 { return "path" }
+    }
+    head = string.substring(s, 0, colon)
+    if string.contains(" ${schemes()} ", " ${head} ") == 1 { return head }
+    return "unknown"
+}
+
+// body(s) — what the SDK for s's kind reads: the text after "<scheme>:" for
+// maven/npm/nuget/cargo/pypi; s itself for a path and for git (whose resolver
+// parses the whole "git:..." form); "" for unknown.
+body(s: string) {
+    k = kind(s)
+    if string.equals(k, "path") == 1 || string.equals(k, "git") == 1 { return s }
+    if string.equals(k, "unknown") == 1 { return "" }
+    return string.substring(s, string.length(k) + 1, string.length(s))
+}
+
+// problem(s) — "" when dep(s) is something aeb can use, else what is wrong
+// with it, written for the person who wrote the build file.
+problem(s: string) {
+    k = kind(s)
+    if string.equals(k, "unknown") == 1 {
+        colon = string.index_of(s, ":")
+        head = string.substring(s, 0, colon)
+        if string.contains(s, "/") == 0 && string.index_of(string.substring(s, colon + 1, string.length(s)), ":") >= 0 {
+            return "dep(\"${s}\") names a package without its ecosystem. A Maven coordinate is dep(\"maven:${s}\"); the schemes are ${schemes()}"
+        }
+        return "dep(\"${s}\"): \"${head}:\" is not a scheme aeb knows (${schemes()}), and a path to a build file has no colon"
+    }
+    if string.equals(k, "path") == 0 && _read_today(k) == 0 {
+        return "dep(\"${s}\"): no aeb SDK reads ${k}: dependencies yet (the schemes read today are maven, npm, git)"
+    }
+    if string.equals(k, "path") == 0 && string.length(body(s)) == 0 {
+        return "dep(\"${s}\") has nothing after \"${k}:\""
+    }
+    return ""
+}

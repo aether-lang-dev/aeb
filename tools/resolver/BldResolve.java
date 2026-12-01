@@ -774,8 +774,15 @@ public class BldResolve {
                     boms.add(val);
                 } else if (line.contains("maven_repo(") && val.contains("://")) {
                     if (!repoUrls.contains(val)) repoUrls.add(val);
-                } else if (line.contains("dep(") && colons == 2) {
-                    deps.add(val);
+                } else if (line.contains("dep(") && val.startsWith("maven:")) {
+                    // A package names its ecosystem (lib/depspec): the
+                    // coordinate is what follows "maven:".
+                    deps.add(val.substring("maven:".length()));
+                } else if (line.contains("dep(") && colons >= 2 && !val.contains("/")
+                        && !val.startsWith("npm:") && !val.startsWith("git:")) {
+                    throw new IllegalArgumentException(file + ": dep(\"" + val
+                            + "\") names a package without its ecosystem. A Maven"
+                            + " coordinate is dep(\"maven:" + val + "\")");
                 }
             }
         }

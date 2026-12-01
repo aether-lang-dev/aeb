@@ -158,8 +158,8 @@ aeb(cap) {
     bldr.build() {
         dep("jpa/example/.build.ae")
         load_bom_file("../../spring-boot.bom.ae")
-        dep("org.springframework.boot:spring-boot-starter-test")
-        dep("org.springframework.boot:spring-boot-data-jpa-test")
+        dep("maven:org.springframework.boot:spring-boot-starter-test")
+        dep("maven:org.springframework.boot:spring-boot-data-jpa-test")
         java.javac_test() {
             release("25")
             source_layout("maven idiomatic")
@@ -1437,10 +1437,18 @@ dep("libs/javascript/mocha/.mocha.npm.ae")
 dep("libs/dotnet/Shouldly/.Shouldly.nupkg.ae")
 dep("libs/python/pytest/.pytest.whl.ae")
 
-// Maven coordinate (colon-separated; version from BOM if omitted)
-dep("org.springframework.boot:spring-boot-starter-data-jpa")
-dep("com.github.javafaker:javafaker:1.0.2")
+// A package names its ecosystem: maven:, npm:, or git: for a build file
+// in another repo (version from a BOM if a Maven one is omitted)
+dep("maven:org.springframework.boot:spring-boot-starter-data-jpa")
+dep("maven:com.github.javafaker:javafaker:1.0.2")
+dep("npm:@angular/core:11.2.4")
 ```
+
+A string with no scheme and a colon in it (`dep("org.x:y:1.0")`) is refused
+before anything builds, with the `maven:` spelling to use instead.
+`nuget:`, `cargo:` and `pypi:` are reserved and refused until an SDK reads
+them. `lib/depspec` is the one place that decides what a `dep()` string
+names; the graph extraction and the runtime both ask it.
 
 All of these lines are greppable — the build graph is extracted by
 scanning source files, not by compiling them. Same contract as Bazel's
@@ -1755,7 +1763,7 @@ maven_bom("org.springframework.boot:spring-boot-dependencies:4.0.4")
 ```
 
 Modules load it via `load_bom_file("../../spring-boot.bom.ae")`, then
-use `dep("group:artifact")` with version omitted — the BOM
+use `dep("maven:group:artifact")` with version omitted — the BOM
 supplies it. Resolution is performed by `tools/aeb-resolve.jar` (aeb's own,
 on bld's resolver), which caches to `~/.local/share/aeb/repo` (XDG data dir;
 `$XDG_DATA_HOME/aeb/repo` when set). A resolve that cannot get everything it
@@ -1763,7 +1771,7 @@ was asked for fails the node; it never hands back part of a classpath.
 
 ### Maven artifacts as hashed nodes
 
-By default `dep("group:artifact:version")` resolves at build time and records
+By default `dep("maven:group:artifact:version")` resolves at build time and records
 nothing. A team that wants its artifacts kept says so, in a build file or in
 the `.bom.ae` its build files load:
 
@@ -1775,7 +1783,7 @@ From then the poms are read once and what they said is build files, one per
 artifact, each with its jar's sha256.
 
 ```sh
-aeb app/.build.ae        # first use: dep("org.hibernate:hibernate-core:5.4.32.Final")
+aeb app/.build.ae        # first use: dep("maven:org.hibernate:hibernate-core:5.4.32.Final")
                          # writes third_party/java/<group dirs>/<artifact>/<version>/.jar.ae,
                          # 20 of them; review and commit
 aeb --locked app/.build.ae   # writes nothing; a coordinate with no node is an error

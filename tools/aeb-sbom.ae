@@ -21,6 +21,7 @@
 // Output (stdout): JSON { "maven": ["g:a:v", ...] } — the resolved
 // transitive closure, sorted + de-duped (the resolver already sorts).
 import bldr
+import depspec
 import std.string
 import std.os
 import std.file
@@ -90,30 +91,37 @@ main() {
 }
 
 // _collect_maven_coords(tgt, coords, seen) — scan a target .ae file for
-// `dep(b, "<x>")` calls whose arg is a maven coordinate (`:` present, no `/`),
-// adding each (de-duped) to `coords`.
+// dep("maven:g:a:v") calls (and the retired dep(b, "...") form), adding each
+// coordinate, de-duped, to `coords`. lib/depspec decides what a dep() string
+// names, as bldr.dep and extract-deps do. (This used to look for `dep(b, "`
+// only, so it found nothing in a build file written since the b-free DSL,
+// and took any "x:y" without a slash for Maven.)
 _collect_maven_coords(tgt: string, coords: ptr, seen: ptr) {
     if file.exists(tgt) == 0 { return 0 }
     content, rerr = io.read_file(tgt)
     if rerr != "" { return 0 }
-    needle = "dep(b, \""
+    needle = "dep("
     nlen = string.length(needle)
     rest = content
     while string.length(rest) > 0 {
         idx = string.index_of(rest, needle)
         if idx < 0 { return 0 }
         tail = string.substring(rest, idx + nlen, string.length(rest))
-        // the dep arg runs up to the closing quote
-        q = string.index_of(tail, "\"")
-        if q < 0 { return 0 }
-        arg = string.substring(tail, 0, q)
-        rest = string.substring(tail, q + 1, string.length(tail))
-        // maven-coordinate classification: has ':' and no '/'
-        if string.index_of(arg, ":") >= 0 {
-            if string.index_of(arg, "/") < 0 {
-                if map.has(seen, arg) == 0 {
-                    _s = map.put(seen, arg, "1")
-                    _a = list.add(coords, arg)
+        if string.starts_with(tail, "b, ") == 1 { tail = string.substring(tail, 3, string.length(tail)) }
+        rest = tail
+        if string.starts_with(tail, "\"") == 1 {
+            tail = string.substring(tail, 1, string.length(tail))
+            q = string.index_of(tail, "\"")
+            if q < 0 { return 0 }
+            arg = string.substring(tail, 0, q)
+            rest = string.substring(tail, q + 1, string.length(tail))
+            // pkg_dep(/crate_dep( also contain "dep(": their first argument
+            // is never a maven: coordinate, so they fall through.
+            if string.equals(depspec.kind(arg), "maven") == 1 {
+                c = depspec.body(arg)
+                if map.has(seen, c) == 0 {
+                    _s = map.put(seen, c, "1")
+                    _a = list.add(coords, c)
                 }
             }
         }

@@ -2466,7 +2466,7 @@ in `c10/util/.build.ae` and the leaf compiles 42/42.
 
 `itests/clojure-multiproject-example` carries a
 `clojure-dep-patches.bom.ae` that lists Jetty transitives by hand
-(`dep("org.eclipse.jetty:jetty-server:11.0.21")`, …) because
+(`dep("maven:org.eclipse.jetty:jetty-server:11.0.21")`, …) because
 aeb-resolve.jar can't interpolate `${jetty.version}`-style version
 properties declared in a parent POM / BOM. The resolver walks the
 closure but leaves property-interpolated versions unresolved, so

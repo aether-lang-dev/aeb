@@ -29,7 +29,7 @@ aeb replaces the reactor, not the ecosystem:
 - **The repository format is kept.** Maven Central, poms, BOMs and the
   `src/main/java` layout are what the Java world publishes and expects, and
   aeb reads them as they are. A dependency on Central is
-  `dep("group:artifact[:version]")`.
+  `dep("maven:group:artifact[:version]")`.
 
 So a Java project in aeb needs a JDK, and nothing from Maven unless it
 declares third-party coordinates (and even then, not a `mvn` binary).
@@ -105,7 +105,7 @@ Four ways in, from least to most machinery:
    `~/.m2`, then Central, and refused on a hash mismatch. `java.mvn_repo() {
    central() repo(...) pinned(...) }` is the same for a whole closure, with
    the repositories to try listed.
-3. **`dep("g:a[:v]")`** with `load_bom_file("x.bom.ae")`: the transitive
+3. **`dep("maven:g:a[:v]")`** with `load_bom_file("x.bom.ae")`: the transitive
    closure is resolved at build time by aeb's resolver jar, BOM-managed
    versions included, and the result is cached. This is what the
    spring-data-examples migration uses.

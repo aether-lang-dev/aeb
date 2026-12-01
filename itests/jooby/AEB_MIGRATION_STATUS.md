@@ -26,7 +26,7 @@ byte of jooby. Cloners do **not** need `itests/fetch-upstream.sh`.
 
 `jooby.bom.ae` carries the 7 import-scoped BOMs from jooby's parent pom
 (netty, aws, camel, junit, jackson x2, mcp). Modules `load_bom_file()` it, so
-`dep(b, "g:a")` resolves; jooby-pinned versions go inline as `g:a:v`.
+`dep(b, "maven:g:a")` resolves; jooby-pinned versions go inline as `g:a:v`.
 
 ## Modules migrated so far
 

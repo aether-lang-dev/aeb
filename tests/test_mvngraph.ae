@@ -158,7 +158,9 @@ main() {
             spec.assert_str_eq(mvngraph.node_dir("tp", "g:a"), "", "no version, no directory")
         }
         spec.it("what is a coordinate") callback {
-            spec.assert_eq(mvngraph.is_coord("g:a:1"), 1, "g:a:v")
+            spec.assert_eq(mvngraph.is_coord("maven:g:a:1"), 1, "maven:g:a:v")
+            spec.assert_eq(mvngraph.is_coord("g:a:1"), 0, "a bare g:a:v names no ecosystem (lib/depspec)")
+            spec.assert_str_eq(mvngraph.coord_of("maven:g:a:1"), "g:a:1", "coord_of strips the scheme")
             spec.assert_eq(mvngraph.is_coord("npm:left-pad@1"), 0, "npm")
             spec.assert_eq(mvngraph.is_coord("git:https://x/y#d:n"), 0, "git")
             spec.assert_eq(mvngraph.is_coord("libs/java/x"), 0, "a path")

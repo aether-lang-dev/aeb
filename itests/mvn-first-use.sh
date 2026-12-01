@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # itests/mvn-first-use.sh — where a team declares maven_nodes("<dir>"),
-# dep("group:artifact:version") is the artifact's node there, written on first
+# dep("maven:group:artifact:version") is the artifact's node there, written on first
 # use; a locked build refuses to write; a BOM's managed versions are written
 # down as arbitrations.
 #
 # Same fixture as mvn-nodes-arbitration.sh (a diamond on d, served on
 # 127.0.0.1), plus a BOM, x:platform:1, that manages c at 1 and d at 1.2.
 #
-#   1. First build of an app that says dep("x:b:1") and dep("x:c") with the
+#   1. First build of an app that says dep("maven:x:b:1") and dep("maven:x:c") with the
 #      BOM loaded: the nodes and the BOM's record are written, the BOM's
 #      d:1.2 over b's d:1.0 is written into the .bom.ae as a dep_arbitration,
 #      and the program runs with d 1.2.
@@ -217,8 +217,8 @@ unset CI AEB_LOCKED
 echo
 echo "1: first use"
 new_project keeps
-app_node '        dep("x:b:1")
-        dep("x:c")'
+app_node '        dep("maven:x:b:1")
+        dep("maven:x:c")'
 build_app "$TMP/b1.log"
 ran_with "$TMP/b1.log" "D=1.2 E=present" "the app builds and runs with the BOM's d, 1.2"
 n=$(find "$PROJ/third_party/java" -name .jar.ae 2>/dev/null | wc -l | tr -d ' ')
@@ -249,15 +249,15 @@ ran_with "$TMP/b2l.log" "D=1.2 E=present" "and it builds locked"
 echo
 echo "3: the BOM's version replaces a lone request"
 new_project keeps
-app_node '        dep("x:b:1")'
+app_node '        dep("maven:x:b:1")'
 build_app "$TMP/b3.log"
 ran_with "$TMP/b3.log" "D=1.2 E=present" "b alone asks d:1.0; with the BOM loaded it runs with 1.2"
 
 echo
 echo "4: locked"
 new_project keeps
-app_node '        dep("x:b:1")
-        dep("x:c")'
+app_node '        dep("maven:x:b:1")
+        dep("maven:x:c")'
 build_app "$TMP/b4.log" --locked
 if [ "$RC" -ne 0 ] && grep -q "this build is locked" "$TMP/b4.log" && grep -q "aeb mvn add" "$TMP/b4.log"; then
     pass "--locked: a coordinate with no node is an error that gives the command"
@@ -297,8 +297,8 @@ echo
 echo "6: a build file with no maven_nodes line in reach"
 new_project
 mkdir -p "$PROJ/third_party/java"   # the directory alone declares nothing
-app_node '        dep("x:b:1")
-        dep("x:c")'
+app_node '        dep("maven:x:b:1")
+        dep("maven:x:c")'
 build_app "$TMP/b6.log"
 if [ "$RC" -eq 0 ] && [ -z "$(find "$PROJ/third_party" -type f)" ] && ! grep -q dep_arbitration "$PROJ/local.bom.ae"; then
     pass "resolves at build time as before; nothing written into the tree"
@@ -343,8 +343,8 @@ echo
 echo "9: declared in the build file, in a directory of the team's naming"
 new_project
 app_node '        maven_nodes("deps/maven")
-        dep("x:b:1")
-        dep("x:c")'
+        dep("maven:x:b:1")
+        dep("maven:x:c")'
 build_app "$TMP/b9.log"
 ran_with "$TMP/b9.log" "D=1.2 E=present" "the app builds from nodes under deps/maven"
 if [ -f "$PROJ/deps/maven/x/b/1/.jar.ae" ] && [ ! -e "$PROJ/third_party" ]; then

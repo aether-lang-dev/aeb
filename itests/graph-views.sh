@@ -52,7 +52,7 @@ aeb(cap) {
     bldr.build() {
         desc("the b library")
         dep("a/.build.ae")
-        dep("org.example:thing:1.0")
+        dep("maven:org.example:thing:1.0")
     }
 }
 AE

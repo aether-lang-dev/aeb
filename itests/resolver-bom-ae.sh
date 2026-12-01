@@ -140,9 +140,9 @@ echo
 echo "round 1: .bom.ae maven_repo() + dep()"
 cat > "$TMP/local.bom.ae" <<BOM
 // A comment line naming a coordinate that must NOT register:
-// dep("com.example:decoy:9.9.9")
+// dep("maven:com.example:decoy:9.9.9")
 maven_repo("$BASE")
-dep("com.example:widget:1.0.0")
+dep("maven:com.example:widget:1.0.0")
 BOM
 
 run_resolver "$TMP/r1.out" --output sbom --bom-file "$TMP/local.bom.ae"

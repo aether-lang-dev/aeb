@@ -2,7 +2,42 @@
 
 ## Unreleased
 
+One change breaks build files: a package `dep()` must name its ecosystem.
+`dep("org.x:y:1.0")` is now an error; write `dep("maven:org.x:y:1.0")`.
+
 ### Changed
+
+- **A package `dep()` names its ecosystem: `maven:`, `npm:` or `git:`.** A
+  bare coordinate such as `dep("org.slf4j:slf4j-api:2.0.13")` stops the build
+  before anything compiles and names the spelling to use,
+  `dep("maven:org.slf4j:slf4j-api:2.0.13")`; the same in a `.bom.ae`.
+  `nuget:`, `cargo:` and `pypi:` are reserved and refused until an SDK reads
+  them. "Has a colon, so Maven" was decided separately in five places; it is
+  one module now (`lib/depspec`). Every build file in this tree is migrated.
+- **Every build file in this tree says `aeb(cap)`, not `main()`**, and so do
+  the files `aeb mvn add` writes. `main()` is still accepted.
+- **A dependency cycle prints every edge of it**, with the edge that closes
+  it marked, instead of naming one file.
+- **`source_layout(...)` refuses a word it does not know**, naming the one it
+  takes (`"maven idiomatic"`). Anything else used to be stored and then match
+  nothing, so `source_layout("maven")` — the migration guide's own spelling,
+  now corrected — compiled no sources and said nothing.
+- **An option aeb does not know is an error (exit 2).** It used to fall
+  through to the whole-tree scan, so a mistyped `aeb --rdep x` built the
+  whole tree.
+
+### Added
+
+- **`aeb explain <file>`**: a build file's type, what it says it is for, the
+  builders it runs, any commands it runs itself, its deps and dependents, and
+  the packages it resolves. **`aeb deps <file>`** and **`aeb rdeps <file>`**
+  list what it depends on and what depends on it.
+
+### Fixed
+
+- **`--sbom-json` reads Maven coordinates from current build files.** It
+  looked only for the retired `dep(b, "...")` form, so it found none in a
+  build file written since the b-free DSL.
 
 - **The Maven resolver (`aeb-resolve.jar`) is built on bld compiled from
   source at a pinned commit**, the head of rife2/bld#99, instead of bld 2.3.0
@@ -160,7 +195,7 @@ v0.347 or this.
   `maven_nodes("<dir>")` in a build file or the `.bom.ae` it loads gets one
   node per artifact under that directory
   (`<dir>/<group dirs>/<artifact>/<version>/.jar.ae`: coordinate, sha256,
-  the edges its pom declares). `dep("g:a:v")` is that node, written on first
+  the edges its pom declares). `dep("maven:g:a:v")` is that node, written on first
   use; `--locked` (the default when `CI` is set) refuses to write. A
   classpath that reaches one artifact at two versions stops until
   `dep_arbitration("g:a", "<pick>", and_not("<v>, <v>"))` settles it: the

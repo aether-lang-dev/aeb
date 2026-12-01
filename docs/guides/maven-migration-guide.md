@@ -122,11 +122,11 @@ For each leaf module, create a `.build.ae` using the deps from Step 1.
 
 | Maven scope | aeb |
 |-------------|-------------|
-| `compile` | `dep("g:a")` in `.build.ae` (version from BOM) |
-| `compile` (not in BOM) | `dep("g:a:v")` in `.build.ae` (explicit version) |
-| `test` | `dep("g:a")` in `.tests.ae` |
-| `provided` | `dep("g:a")` in `.build.ae` (treated same as compile) |
-| `runtime` | `dep("g:a")` in `.build.ae` (treated same as compile) |
+| `compile` | `dep("maven:g:a")` in `.build.ae` (version from BOM) |
+| `compile` (not in BOM) | `dep("maven:g:a:v")` in `.build.ae` (explicit version) |
+| `test` | `dep("maven:g:a")` in `.tests.ae` |
+| `provided` | `dep("maven:g:a")` in `.build.ae` (treated same as compile) |
+| `runtime` | `dep("maven:g:a")` in `.build.ae` (treated same as compile) |
 
 ### Template
 
@@ -140,9 +140,9 @@ import java (release, source_layout, enable_preview)
 aeb(cap) {
     bldr.build() {
         load_bom_file("../path/to/your.bom.ae")
-        dep("org.springframework.boot:spring-boot-starter-data-jpa")
-        dep("org.hsqldb:hsqldb")
-        dep("org.projectlombok:lombok")
+        dep("maven:org.springframework.boot:spring-boot-starter-data-jpa")
+        dep("maven:org.hsqldb:hsqldb")
+        dep("maven:org.projectlombok:lombok")
         java.javac() {
             release("25")
             source_layout("maven idiomatic")
@@ -156,12 +156,12 @@ aeb(cap) {
 
 **Version-less deps** — when a BOM manages the version:
 ```aether
-dep("org.springframework.boot:spring-boot-starter")
+dep("maven:org.springframework.boot:spring-boot-starter")
 ```
 
 **Explicit versions** — when not in any BOM:
 ```aether
-dep("io.vavr:vavr:0.10.3")
+dep("maven:io.vavr:vavr:0.10.3")
 ```
 
 **Inter-module deps** — reference by directory path:
@@ -179,8 +179,8 @@ load_bom_file("spring-milestone.bom.ae")  // adds the data-bom + milestone repo
 ```aether
 import java (release, source_layout, enable_preview, generated_sources)
 
-    dep("com.querydsl:querydsl-jpa")
-    dep("com.querydsl:querydsl-apt")
+    dep("maven:com.querydsl:querydsl-jpa")
+    dep("maven:com.querydsl:querydsl-apt")
     java.javac() {
         release("25")
         source_layout("maven idiomatic")
@@ -206,9 +206,9 @@ aeb(cap) {
     bldr.build() {
         dep("module/path")
         load_bom_file("../path/to/your.bom.ae")
-        dep("org.springframework.boot:spring-boot-starter-test")
-        dep("org.junit.platform:junit-platform-console")
-        dep("org.springframework.boot:spring-boot-data-jpa-test")
+        dep("maven:org.springframework.boot:spring-boot-starter-test")
+        dep("maven:org.junit.platform:junit-platform-console")
+        dep("maven:org.springframework.boot:spring-boot-data-jpa-test")
         java.javac_test() {
             release("25")
             source_layout("maven idiomatic")
@@ -239,10 +239,10 @@ Spring Boot 4.x splits test autoconfiguration into separate modules. Add the rig
 If tests use TestContainers, add these deps and set a longer timeout:
 
 ```aether
-    dep("org.testcontainers:testcontainers-mongodb")
-    dep("org.testcontainers:testcontainers-junit-jupiter")
-    dep("org.apache.commons:commons-lang3")
-    dep("commons-io:commons-io:2.18.0")
+    dep("maven:org.testcontainers:testcontainers-mongodb")
+    dep("maven:org.testcontainers:testcontainers-junit-jupiter")
+    dep("maven:org.apache.commons:commons-lang3")
+    dep("maven:commons-io:commons-io:2.18.0")
     java.junit5() {
         test_timeout("120")
         enable_preview()
@@ -273,14 +273,14 @@ aeb
 ### Common issues
 
 **"no version for g:a and no BOM provides one"**
-The dep isn't in your BOM. Add an explicit version: `dep("g:a:v")`
+The dep isn't in your BOM. Add an explicit version: `dep("maven:g:a:v")`
 
 **Jackson transitives missing (jackson-core, jackson-annotations)**
 The Maven Resolver doesn't resolve property-interpolated transitive versions. Add explicitly:
 ```aether
-dep("com.fasterxml.jackson.core:jackson-databind")
-dep("com.fasterxml.jackson.core:jackson-annotations")
-dep("com.fasterxml.jackson.core:jackson-core")
+dep("maven:com.fasterxml.jackson.core:jackson-databind")
+dep("maven:com.fasterxml.jackson.core:jackson-annotations")
+dep("maven:com.fasterxml.jackson.core:jackson-core")
 ```
 
 **Command line too long (6000+ source files)**

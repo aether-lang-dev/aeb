@@ -52,7 +52,7 @@ aeb(cap) {
 A consumer depends on a node like any other:
 `dep("third_party/java/org/hibernate/hibernate-core/5.4.32.Final/.jar.ae")`.
 
-## dep("group:artifact:version") is the node, written on first use
+## dep("maven:group:artifact:version") is the node, written on first use
 
 Keeping artifacts this way is a team's choice, and like every other intent
 it is declared in `.ae`:
@@ -67,7 +67,7 @@ nothing in aeb looks for `third_party`. Where the line is in reach, the
 coordinate form is shorthand for the path:
 
 ```aether
-dep("org.hibernate:hibernate-core:5.4.32.Final")
+dep("maven:org.hibernate:hibernate-core:5.4.32.Final")
 ```
 
 A build file with no such line in reach is untouched: its coordinates
@@ -89,7 +89,7 @@ same place a `git:` dep is fetched):
 
 ## A BOM is a list of picks
 
-A version-less `dep("group:artifact")` takes its version from the BOMs the
+A version-less `dep("maven:group:artifact")` takes its version from the BOMs the
 build file loads (`load_bom_file` → `maven_bom("G:A:V")`). What a BOM
 manages is read once and kept in the tree
 (`third_party/java/<group dirs>/<artifact>/<version>/managed.bom.ae`, one
@@ -183,7 +183,7 @@ aeb says so (`note: lib has x:d 1.0 on its own classpath; here it runs with
 
 ## What is not done
 
-- Where no `maven_nodes` line is in reach, `dep("group:artifact:version")`
+- Where no `maven_nodes` line is in reach, `dep("maven:group:artifact:version")`
   resolves at build time through `aeb-resolve.jar`, unhashed, with versions
   mediated by the resolver. That is deliberate: existing repositories keep
   working.

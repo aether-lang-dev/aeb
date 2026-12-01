@@ -38,11 +38,12 @@
 
 import std.string
 import std.list
+import depspec
 
 exports(coord_ga, coord_version, merge, settle, jars_of, coords_of, roots_of,
         art_field, arb_line, effective_arb, lost_jars, csv_has, askers,
         arts_only, arbitration_in, arbitrations_in, node_dir, managed_version,
-        calls_in, node_coord, is_coord, own_arb)
+        calls_in, node_coord, is_coord, coord_of, own_arb)
 
 // ---- small text helpers -------------------------------------------------
 
@@ -893,13 +894,18 @@ own_arb(arbs: string, ga: string) {
 
 // ---- coordinates and the files that stand for them ----------------------
 
-// is_coord(s) — 1 when a dep() string is a Maven coordinate: it has a colon
-// and is not one of the prefixed kinds (npm:, git:).
+// is_coord(s) — 1 when a dep() string is a Maven coordinate, "maven:g:a[:v]"
+// (lib/depspec decides; a bare "g:a:v" is no longer one, it is an error).
+// coord_of gives the coordinate itself.
 is_coord(s: string) {
-    if string.index_of(s, ":") < 0 { return 0 }
-    if string.starts_with(s, "npm:") == 1 { return 0 }
-    if string.starts_with(s, "git:") == 1 { return 0 }
-    return 1
+    if string.equals(depspec.kind(s), "maven") == 1 { return 1 }
+    return 0
+}
+
+// coord_of(s) — "g:a[:v]" for dep("maven:g:a[:v]"), "" for anything else.
+coord_of(s: string) {
+    if is_coord(s) == 0 { return "" }
+    return depspec.body(s)
 }
 
 // node_dir(into, coord) — <into>/<group dirs>/<artifact>/<version>, with

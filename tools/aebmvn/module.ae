@@ -2,7 +2,7 @@
 //
 // In a project that keeps its Maven artifacts as build files (one per
 // artifact, with its jar's sha256; see docs/design/maven-nodes-and-
-// arbitration.md), `dep("group:artifact:version")` is shorthand for
+// arbitration.md), `dep("maven:group:artifact:version")` is shorthand for
 //
 //     dep("<dir>/<group dirs>/<artifact>/<version>/.jar.ae")
 //
@@ -16,7 +16,7 @@
 //     missing node is an error. A dependency nobody reviewed does not get in
 //     by being built.
 //
-// A version-less `dep("group:artifact")` takes its version from the BOMs the
+// A version-less `dep("maven:group:artifact")` takes its version from the BOMs the
 // build file loads (load_bom_file -> maven_bom("G:A:V")), read from the
 // checked-in record of what each BOM manages (<dir>/.../managed.bom.ae,
 // also written on first use).
@@ -51,6 +51,7 @@ import std.io
 import std.os
 import std.list
 import mvngraph
+import depspec
 
 exports(locked, edges)
 
@@ -212,7 +213,12 @@ edges(build_file: string, content: string, base_dir: string) {
     di = 0
     while di < dn {
         d = string.array_get(ds, di)
-        if mvngraph.is_coord(d) == 1 { coords = _add_line(coords, d) }
+        dprob = depspec.problem(d)
+        if string.length(dprob) > 0 && string.length(d) > 0 {
+            string.array_free(ds)
+            return "", dprob
+        }
+        if mvngraph.is_coord(d) == 1 { coords = _add_line(coords, mvngraph.coord_of(d)) }
         di = di + 1
     }
     string.array_free(ds)
@@ -236,7 +242,13 @@ edges(build_file: string, content: string, base_dir: string) {
                 bi = 0
                 while bi < bn {
                     d2 = string.array_get(bd, bi)
-                    if mvngraph.is_coord(d2) == 1 { coords = _add_line(coords, d2) }
+                    dprob2 = depspec.problem(d2)
+                    if string.length(dprob2) > 0 && string.length(d2) > 0 {
+                        string.array_free(bd)
+                        string.array_free(lf)
+                        return "", "${bp}: ${dprob2}"
+                    }
+                    if mvngraph.is_coord(d2) == 1 { coords = _add_line(coords, mvngraph.coord_of(d2)) }
                     bi = bi + 1
                 }
                 string.array_free(bd)
