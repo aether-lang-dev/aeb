@@ -526,7 +526,7 @@ main() {
     sed_script = "s/^main() {/"
     sed_script = string.concat(sed_script, func_name)
     sed_script = string.concat(sed_script, "(s: @keep ptr): int {/\n")
-    sed_script = string.concat(sed_script, "s/^aeb([A-Za-z_][A-Za-z0-9_]*) {/")
+    sed_script = string.concat(sed_script, "s/^aeb([A-Za-z_][A-Za-z0-9_]*\\(, *[A-Za-z_][A-Za-z0-9_]*\\)*) {/")
     sed_script = string.concat(sed_script, func_name)
     sed_script = string.concat(sed_script, "(s: @keep ptr): int {/\n")
     // Legacy b-form (still transformed while nodes migrate): rewrite the user's
@@ -625,6 +625,330 @@ main() {
             }
         }
     }
+
+    // Step 5: seal every function body (see "Sealing" above).
+    src_text5, serr5 = io.read_file(src)
+    body5, rerr5 = io.read_file(out)
+    if serr5 == "" && rerr5 == "" {
+        seal_list, unknown = _seal_names(src_text5, helpers)
+        if string.length(unknown) > 0 {
+            println("transform-ae: ${src} declares ${unknown} in its entrypoint, but imports no module of that name")
+            println("  the names after `cap` in aeb(cap, ...) are std modules it imports and may use, e.g. aeb(cap, os) with import std.os")
+            exit(1)
+        }
+        werr5 = io.write_file(out, _insert_seals(body5, seal_list))
+        if werr5 != "" {
+            println(string.concat("transform-ae: ", werr5))
+            exit(1)
+        }
+    }
+}
+
+// ---- Sealing: a build file reaches only what it declares ----------------
+//
+// Every function body of a node (the entrypoint and any helper beside it)
+// starts with `seal except <names>` (Aether's scope directive, see
+// ../aether/docs/hide-and-seal.md): the names it may reach from outside are
+// the modules and names it imports, except a standard module that carries
+// ambient authority (os, fs, io, net, ...), which it must DECLARE in its
+// entrypoint:  aeb(cap, os) { ... }. So `os.system(...)` in a build file
+// that did not declare `os` is E0304 at compile time, and the declaration
+// sits on the first line anyone reads. aeb's SDKs and the project's own
+// modules are admitted: they are where commands belong, reviewed once, and
+// `seal` does not reach through a call into them. That is hygiene and
+// legibility, not a sandbox (Aether's doc: "not a security boundary");
+// --sandbox is the containment.
+
+// _pure_std(seg) — 1 for a std module that holds no ambient authority, so a
+// node may use it without declaring it. Anything else under std. or contrib.
+// must be declared: an unlisted module is sealed out, which fails closed.
+_pure_std(seg: string) {
+    pure = " string list map path math json strbuilder strarr set sort regex hash cryptography encoding number decimal bignum bits collections deque intmap intarr longarr floatarr pqueue jsonpath cbor msgpack quote plural nanoid ksuid spec time lzf zlib brotli "
+    return string.contains(pure, " ${seg} ")
+}
+
+// _declared_caps(src_text) — the names after the first parameter of the
+// entrypoint, `aeb(cap, os, fs) {` -> " os fs " (space-padded), "" if none.
+_declared_caps(text: string) {
+    lines = string.split(text, "\n")
+    n = string.array_size(lines)
+    out = " "
+    i = 0
+    while i < n {
+        l = string.array_get(lines, i)
+        if string.starts_with(l, "aeb(") == 1 {
+            close = string.index_of(l, ")")
+            if close > 4 {
+                inner = string.substring(l, 4, close)
+                parts = string.split(inner, ",")
+                pn = string.array_size(parts)
+                k = 1
+                while k < pn {
+                    nm = string.trim(string.array_get(parts, k))
+                    if string.length(nm) > 0 { out = string.concat(out, "${nm} ") }
+                    k = k + 1
+                }
+                string.array_free(parts)
+            }
+        }
+        i = i + 1
+    }
+    string.array_free(lines)
+    if string.equals(out, " ") == 1 { return "" }
+    return out
+}
+
+// _seal_names(src_text, helpers) — the seal list for this node, and the
+// declared capabilities none of its imports supplies (a typo). Returns
+// (list, unknown) with list already formatted `\`a\`, \`b\``.
+_seal_names(text: string, helpers: ptr) {
+    caps = _declared_caps(text)
+    sealed_bare = " "
+    seen = " bldr println print "
+    out = "`bldr`, `println`, `print`"
+    supplied = " "
+    lines = string.split(text, "\n")
+    n = string.array_size(lines)
+    i = 0
+    while i < n {
+        l = string.trim(string.array_get(lines, i))
+        names = ""
+        if string.starts_with(l, "import ") == 1 {
+            rest = string.trim(string.substring(l, 7, string.length(l)))
+            // the module path runs to the first space or '('
+            end = string.length(rest)
+            sp = string.index_of(rest, " ")
+            pa = string.index_of(rest, "(")
+            if sp >= 0 && sp < end { end = sp }
+            if pa >= 0 && pa < end { end = pa }
+            modpath = string.substring(rest, 0, end)
+            tail = string.substring(rest, end, string.length(rest))
+            seg = modpath
+            dot = string.index_of(seg, ".")
+            while dot >= 0 {
+                seg = string.substring(seg, dot + 1, string.length(seg))
+                dot = string.index_of(seg, ".")
+            }
+            local = seg
+            asat = string.index_of(tail, " as ")
+            if asat >= 0 {
+                after = string.trim(string.substring(tail, asat + 4, string.length(tail)))
+                ae = string.length(after)
+                as1 = string.index_of(after, " ")
+                as2 = string.index_of(after, "(")
+                if as1 >= 0 && as1 < ae { ae = as1 }
+                if as2 >= 0 && as2 < ae { ae = as2 }
+                local = string.substring(after, 0, ae)
+            }
+            governed = 0
+            if string.starts_with(modpath, "std.") == 1 || string.starts_with(modpath, "contrib.") == 1 { governed = 1 }
+            admit = 1
+            if governed == 1 && _pure_std(seg) == 0 {
+                admit = 0
+                if string.contains(caps, " ${local} ") == 1 || string.contains(caps, " ${seg} ") == 1 { admit = 1 }
+            }
+            if admit == 0 {
+                // names a sealed module brings in bare stay sealed too
+                po0 = string.index_of(tail, "(")
+                pc0 = string.index_of(tail, ")")
+                if po0 >= 0 && pc0 > po0 {
+                    sel0 = string.split(string.substring(tail, po0 + 1, pc0), ",")
+                    s0n = string.array_size(sel0)
+                    k0 = 0
+                    while k0 < s0n {
+                        nm0 = string.trim(string.array_get(sel0, k0))
+                        sa0 = string.index_of(nm0, " as ")
+                        if sa0 >= 0 { nm0 = string.trim(string.substring(nm0, sa0 + 4, string.length(nm0))) }
+                        if string.length(nm0) > 0 { sealed_bare = string.concat(sealed_bare, "${nm0} ") }
+                        k0 = k0 + 1
+                    }
+                    string.array_free(sel0)
+                }
+            }
+            if admit == 1 {
+                supplied = string.concat(supplied, "${local} ${seg} ")
+                names = local
+                // a selective list `(a, b)` (not `hiding (...)`) adds bare names
+                po = string.index_of(tail, "(")
+                hid = string.index_of(tail, "hiding")
+                if po >= 0 && (hid < 0 || hid > po) {
+                    pc = string.index_of(tail, ")")
+                    if pc > po {
+                        sel = string.split(string.substring(tail, po + 1, pc), ",")
+                        sn = string.array_size(sel)
+                        k = 0
+                        while k < sn {
+                            nm = string.trim(string.array_get(sel, k))
+                            sa = string.index_of(nm, " as ")
+                            if sa >= 0 { nm = string.trim(string.substring(nm, sa + 4, string.length(nm))) }
+                            if string.length(nm) > 0 { names = string.concat(names, " ${nm}") }
+                            k = k + 1
+                        }
+                        string.array_free(sel)
+                    }
+                }
+            }
+        } else if string.starts_with(l, "const ") == 1 {
+            // a file-level constant (`const PORT = 1`, `const PINS[] = [...]`)
+            // is the file's own name
+            rest3 = string.trim(string.substring(l, 6, string.length(l)))
+            ce = 0
+            while ce < string.length(rest3) && _is_ident_code(string.char_at(rest3, ce)) == 1 { ce = ce + 1 }
+            if ce > 0 { names = string.substring(rest3, 0, ce) }
+        } else if string.starts_with(l, "extern ") == 1 {
+            rest2 = string.trim(string.substring(l, 7, string.length(l)))
+            pe = string.index_of(rest2, "(")
+            if pe > 0 { names = string.substring(rest2, 0, pe) }
+        }
+        if string.length(names) > 0 {
+            ws = string.split(names, " ")
+            wn = string.array_size(ws)
+            w = 0
+            while w < wn {
+                nm2 = string.array_get(ws, w)
+                if string.length(nm2) > 0 && string.contains(seen, " ${nm2} ") == 0 {
+                    seen = string.concat(seen, "${nm2} ")
+                    out = string.concat(out, ", `${nm2}`")
+                }
+                w = w + 1
+            }
+            string.array_free(ws)
+        }
+        i = i + 1
+    }
+    string.array_free(lines)
+    hn = list.size(helpers)
+    h = 0
+    while h < hn {
+        hname, _ = list.get_string(helpers, h)
+        out = string.concat(out, ", `${hname}_`")
+        seen = string.concat(seen, "${hname} ")
+        h = h + 1
+    }
+    // Bare calls (`dep(...)`, `release(...)`, `target_dir()`): inside a
+    // builder block a bare name resolves against the block's own module
+    // (bldr.build() { dep(...) }, java.javac() { release(...) }), which is
+    // admitted or the block would not compile. So every bare call is
+    // admitted except a name a SEALED module brought in bare
+    // (`import std.os (system)` without declaring os).
+    bc = _bare_calls(text)
+    bw = string.split(bc, " ")
+    bn = string.array_size(bw)
+    b = 0
+    while b < bn {
+        nm3 = string.array_get(bw, b)
+        if string.length(nm3) > 0 && string.contains(seen, " ${nm3} ") == 0 && string.contains(sealed_bare, " ${nm3} ") == 0 {
+            seen = string.concat(seen, "${nm3} ")
+            out = string.concat(out, ", `${nm3}`")
+        }
+        b = b + 1
+    }
+    string.array_free(bw)
+    // a declared capability that no import supplies
+    unknown = ""
+    if string.length(caps) > 0 {
+        cs = string.split(string.trim(caps), " ")
+        cn = string.array_size(cs)
+        c = 0
+        while c < cn {
+            cap = string.array_get(cs, c)
+            if string.length(cap) > 0 && string.contains(supplied, " ${cap} ") == 0 {
+                if string.length(unknown) > 0 { unknown = string.concat(unknown, ", ") }
+                unknown = string.concat(unknown, cap)
+            }
+            c = c + 1
+        }
+        string.array_free(cs)
+    }
+    return out, unknown
+}
+
+// _bare_calls(text) — the identifiers called bare (`name(`, not `x.name(`)
+// outside strings and `//` comments, space-separated, keywords and the
+// entrypoint left out.
+_bare_calls(text: string) {
+    kw = " if while for match return else fn aeb main import extern send receive spawn actor struct const hide seal except defer "
+    out = " "
+    n = string.length(text)
+    i = 0
+    in_str = 0
+    interp = 0   // brace depth inside a "${...}" interpolation, which is code
+    while i < n {
+        c = string.char_at(text, i)
+        if in_str == 1 {
+            if c == 92 { i = i + 2 } else {
+                if c == 34 { in_str = 0 }
+                if c == 36 && i + 1 < n && string.char_at(text, i + 1) == 123 {
+                    in_str = 0
+                    interp = 1
+                    i = i + 1
+                }
+                i = i + 1
+            }
+        } else if interp > 0 && c == 123 {
+            interp = interp + 1
+            i = i + 1
+        } else if interp > 0 && c == 125 {
+            interp = interp - 1
+            if interp == 0 { in_str = 1 }
+            i = i + 1
+        } else if c == 34 {
+            in_str = 1
+            i = i + 1
+        } else if c == 47 && i + 1 < n && string.char_at(text, i + 1) == 47 {
+            while i < n && string.char_at(text, i) != 10 { i = i + 1 }
+        } else if _is_ident_start_code(c) == 1 {
+            j = i
+            while j < n && _is_ident_code(string.char_at(text, j)) == 1 { j = j + 1 }
+            prev = 0
+            if i > 0 { prev = string.char_at(text, i - 1) }
+            if j < n && string.char_at(text, j) == 40 && prev != 46 {
+                nm = string.substring(text, i, j)
+                if string.contains(kw, " ${nm} ") == 0 && string.contains(out, " ${nm} ") == 0 {
+                    out = string.concat(out, "${nm} ")
+                }
+            }
+            i = j
+        } else {
+            i = i + 1
+        }
+    }
+    return out
+}
+
+// _is_fn_def(line) — 1 for a top-level function definition line: column 0,
+// an identifier then `(` with no space before it (so not `import x (..)`,
+// `extern f(..)`, `actor X {`), ending in `{`. The node entrypoint and every
+// helper beside it, whatever its name.
+_is_fn_def(l: string) {
+    if string.length(l) < 3 { return 0 }
+    if _is_ident_start_code(string.char_at(l, 0)) == 0 { return 0 }
+    pa = string.index_of(l, "(")
+    if pa < 1 { return 0 }
+    sp = string.index_of(l, " ")
+    if sp >= 0 && sp < pa { return 0 }
+    if string.ends_with(string.trim(l), "{") == 0 { return 0 }
+    return 1
+}
+
+// _insert_seals(text, seal_list) — after every top-level function
+// definition line, insert `    seal except <seal_list>`.
+_insert_seals(text: string, seal_list: string) {
+    lines = string.split(text, "\n")
+    n = string.array_size(lines)
+    sb = strbuilder.new(string.length(text) + 256)
+    i = 0
+    while i < n {
+        l = string.array_get(lines, i)
+        strbuilder.append(sb, l)
+        if i < n - 1 { strbuilder.append(sb, "\n") }
+        if _is_fn_def(l) == 1 {
+            strbuilder.append(sb, "    seal except ${seal_list}\n")
+        }
+        i = i + 1
+    }
+    string.array_free(lines)
+    return strbuilder.finish(sb)
 }
 
 // Insert `    return 0` before the closing brace of the function whose

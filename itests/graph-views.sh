@@ -29,15 +29,15 @@ TMP="$(mktemp -d 2>/dev/null || mktemp -d -t aeb_views)"
 TMP="$(cd "$TMP" && pwd -P)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-# c -> b -> a. a runs a command of its own; b says what it is for and names
-# a Maven coordinate (a package, not a node).
+# c -> b -> a. a declares os and runs a command of its own; b says what it
+# is for and names a Maven coordinate (a package, not a node).
 W="$TMP/w"
 mkdir -p "$W/.aeb" "$W/a" "$W/b" "$W/c"
 ( cd "$W" && git init -q . 2>/dev/null )
 cat > "$W/a/.build.ae" <<'AE'
 import bldr
 import std.os
-aeb(cap) {
+aeb(cap, os) {
     bldr.build() {
         rc = os.system("true")
     }
@@ -75,8 +75,8 @@ if [ "$(cat "$TMP/rc")" = 0 ] && has "type        build" && has "says        the
 else fail "explain b"; show; fi
 
 run explain a
-if has "a/.build.ae" && has "runs its own" && has "line 5" && has "dependents  1 direct, 2 in all"; then
-    pass "explain a (a directory): runs its own command, and two dependents in all"
+if has "a/.build.ae" && has "declares    os" && has "runs its own" && has "line 5" && has "dependents  1 direct, 2 in all"; then
+    pass "explain a (a directory): declares os, runs its own command, two dependents in all"
 else fail "explain a"; show; fi
 
 echo "deps / rdeps"

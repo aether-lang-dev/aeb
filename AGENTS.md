@@ -107,6 +107,24 @@ context-receiving function, so both work; `aeb(cap)` is the current
 convention. Don't migrate a regular Aether *program* (a `*_test.ae`, a CLI
 `main.ae`) — only dot-prefixed build *nodes* take `aeb(cap)`.
 
+**Build files are sealed (2026-12-01).** transform-ae puts `seal except
+<names>` (Aether's scope directive, ../aether/docs/hide-and-seal.md) at the
+top of every top-level function body of a node — the entrypoint and every
+helper beside it. Admitted: `bldr`, `println`/`print`, each module the file
+imports and the names it imports bare, its externs, its own helpers, and
+every bare call in it (inside a builder block a bare name resolves against
+the block's module, e.g. `dep`, `release`, `target_dir()`). NOT admitted: a
+`std.`/`contrib.` module outside the pure list in `_pure_std` (string, list,
+map, path, json, regex, ...), nor a bare name such a module brought in —
+unless the entrypoint declares it: `aeb(cap, os, io) {`. A declared name no
+import supplies is refused by name. Opt-out by default was chosen over
+opt-in (Paul): the declaration sits on the line everyone reads first, and
+`aeb explain` shows it. Not a security boundary (a project module can still
+shell out, and seal does not reach through calls); `--sandbox` is. All 522
+build files here compile sealed; the 4 that shell out declare it.
+`itests/sealed-build-files.sh` pins it. servirtium-vcr (98 of 169) and
+libphonenumber-ae (41 of 60) use os/io/fs directly and need declarations.
+
 Every build file in this tree, in google-monorepo-sim, and every one the
 Maven resolver generates (`aeb mvn add`) says `aeb(cap)` (migrated
 2026-12-01, 487 + 10 files). `main()` stays accepted for downstream repos,
@@ -201,7 +219,7 @@ shipped — verify in aeb-driver.ae before repeating that claim.)
   starlark.
 - **NOT Maven/Gradle** — but it can read `aether.toml [[bin]]` for
   Aether targets (the shell-out path). `lib/maven/` runs aeb's own
-  bundled resolver jar (Eclipse Aether, `tools/aeb-resolve.jar`)
+  bundled resolver jar (`tools/aeb-resolve.jar`, built on bld; `tools/resolver/`)
   against remote Maven repositories and builds the classpath itself;
   it replaces Maven's resolver rather than reading `~/.m2`. Projects
   that already have a `pom.xml` can still use `java.mvn_project` as the

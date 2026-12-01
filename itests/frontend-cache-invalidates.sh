@@ -71,7 +71,7 @@ import bldr
 import std.io
 import std.string
 import shared.msg
-main() {
+aeb(cap, io) {
     bldr.build() {
         _w = io.write_file("out.txt", string.concat(msg.text(), "$1"))
     }

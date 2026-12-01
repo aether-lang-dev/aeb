@@ -678,7 +678,7 @@ main() {
         return 0
     }
 
-    // (--overrideDep substitution is applied LATE — after topo-sort — as a
+    // (--override-dep substitution is applied LATE — after topo-sort — as a
     // relabel of the ordered node list, so DAG construction + ordering are
     // untouched. See the _sorted.txt relabel below the topo-sort call.)
 
@@ -1272,7 +1272,7 @@ main() {
     // Topo-sort + aeb-link read the edges file; if we narrowed the
     // file set above, only emit rows whose first column is in the
     // narrowed set. Deps reference the same paths so unaffected
-    // entries are silently dropped. For --overrideDep we ALSO strip the
+    // entries are silently dropped. For --override-dep we ALSO strip the
     // overridden label out of each remaining node's dep list, so an
     // overridden dep leaves no dangling "No rule to make target" edge.
     if narrowed == 1 {
@@ -1328,9 +1328,9 @@ main() {
         }
     }
 
-    // --- --overrideDep: substitute one build NODE for another (applied LATE) ---
+    // --- --override-dep: substitute one build NODE for another (applied LATE) ---
     //
-    // --overrideDep=<real>=<substitute> swaps a build node for a dev-authored
+    // --override-dep=<real>=<substitute> swaps a build node for a dev-authored
     // SUBSTITUTE node (e.g. a .getFromGhReleases.ae that fetches a prebuilt and
     // publishes the same artifact edges). Applied HERE — after topo-sort, on the
     // ORDERED node list — because a substitution never changes the build ORDER:
@@ -1361,12 +1361,12 @@ main() {
                     oreal = string.substring(oline, 0, otab)
                     osub = string.substring(oline, otab + 1, string.length(oline))
                     if file.exists(osub) == 0 {
-                        println(string.concat(string.concat("aeb: --overrideDep substitute node not found: ", osub), " (must be an existing .ae build file)"))
+                        println(string.concat(string.concat("aeb: --override-dep substitute node not found: ", osub), " (must be an existing .ae build file)"))
                         exit(1)
                     }
                     _lr = list.add(ov_reals, string.concat(oreal, ""))
                     _lsu = list.add(ov_subs, string.concat(osub, ""))
-                    println(string.concat(string.concat(string.concat("aeb: --overrideDep: ", oreal), " -> "), osub))
+                    println(string.concat(string.concat(string.concat("aeb: --override-dep: ", oreal), " -> "), osub))
                 }
             }
         }

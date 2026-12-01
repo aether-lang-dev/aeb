@@ -151,7 +151,7 @@ CC_ARG=""
 CC_PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 if ! PATH="$CC_PATH" command -v gcc >/dev/null 2>&1 && PATH="$CC_PATH" command -v cc >/dev/null 2>&1; then CC_ARG="CC=cc"; fi
 aebrun_cc() {
-    ( cd "$PROJ" && env -i $CC_ARG HOME="$HOME" PATH="$CC_PATH" TMPDIR="$WORK" \
+    ( cd "$PROJ" && env -i $CC_ARG ${AEB_NO_FE_CACHE:+AEB_NO_FE_CACHE=$AEB_NO_FE_CACHE} HOME="$HOME" PATH="$CC_PATH" TMPDIR="$WORK" \
         AETHER="${USE_AE:-$AE}" AEB_CACHE_DIR="${CC_CACHE:-$CACHE/cc}" AETHER_CACHE_DIR="$WORK/aecache" bash "${AEB_RUN:-$AEB}" "$@" )
 }
 mkdir -p "$CACHE/empty"
@@ -256,10 +256,14 @@ echo "G: the object cache works from the installed bundle"
 # A node whose orchestrator is compiled to objects, twice, with one cache. The
 # first run fills the cache; the second must take every translation unit from
 # it. aeb-link says "aeb-cc: hit <file>" or "aeb-cc: miss <file>" for each.
+# AEB_NO_FE_CACHE: earlier cases built this project, and aeb-link would reuse
+# their linked orchestrator whole (tools/aebfe) without reaching the object
+# cache this case is about.
 CC_CACHE="$WORK/cache-g"; mkdir -p "$CC_CACHE"
+export AEB_NO_FE_CACHE=1
 aebrun_cc app/.tests.ae > "$WORK/g1.log" 2>&1; rc_g1=$?
 aebrun_cc app/.tests.ae > "$WORK/g2.log" 2>&1; rc_g2=$?
-unset CC_CACHE
+unset CC_CACHE AEB_NO_FE_CACHE
 miss1=$(grep -c '^aeb-cc: miss' "$WORK/g1.log"); hit1=$(grep -c '^aeb-cc: hit' "$WORK/g1.log")
 miss2=$(grep -c '^aeb-cc: miss' "$WORK/g2.log"); hit2=$(grep -c '^aeb-cc: hit' "$WORK/g2.log")
 if [ "$rc_g1" = 0 ] && [ "$rc_g2" = 0 ]; then pass "both builds pass"; else fail "a build failed (exit $rc_g1, $rc_g2)"; tail -8 "$WORK/g2.log" | sed 's/^/        /'; fi

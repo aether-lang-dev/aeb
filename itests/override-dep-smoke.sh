@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# itests/override-dep-smoke.sh — end-to-end test of --overrideDep node substitution.
+# itests/override-dep-smoke.sh — end-to-end test of --override-dep node substitution.
 #
-# --overrideDep <real>=<substitute> relabels every dep("<real>") edge to
+# --override-dep <real>=<substitute> relabels every dep("<real>") edge to
 # <substitute>, a normal aeb node the dev authors (e.g. a .getFromGhReleases.ae
 # that fetches a prebuilt and publishes the same edges). The prebuilt lands in
 # target/ through the ordinary builder — no read-redirect, no build-set surgery.
 #
-# This drives the REAL --overrideDep CLI arg through the trampoline (not the
+# This drives the REAL --override-dep CLI arg through the trampoline (not the
 # internal AEB_OVERRIDE_DEP env var), so it covers the whole path: arg parse ->
 # env -> the aeb-main relabel -> the actual build. A Level-4 check the unit
 # suite can't do — it's about DAG rewrite + scheduling, not a command string.
@@ -15,7 +15,7 @@
 #   1. SUBSTITUTE BUILDS   — the substitute node runs in place of the real one
 #   2. REAL DOES NOT BUILD — the replaced node is dropped from the build set
 #   3. NO DANGLING EDGE    — the consumer still builds green (green exit)
-#   4. REPEATABLE          — two --overrideDep flags both take effect
+#   4. REPEATABLE          — two --override-dep flags both take effect
 #   5. BAD SUBSTITUTE      — a non-existent substitute node is rejected (exit 1)
 #
 # No language toolchain needed — members are trivial bash.test nodes.
@@ -88,7 +88,7 @@ EOF
 
 # --- Test A: single override (producer -> its substitute) ---
 rm -f "$MARK"/*
-( cd "$WORK" && "$AEB" --overrideDep "producer/.build.ae=producer/.getFromGhReleases.ae" consumer/.build.ae ) >"$WORK/a.log" 2>&1
+( cd "$WORK" && "$AEB" --override-dep "producer/.build.ae=producer/.getFromGhReleases.ae" consumer/.build.ae ) >"$WORK/a.log" 2>&1
 rc=$?
 [ -f "$MARK/sub_ran" ]  && pass "substitute node built in place of real"       || fail "substitute node did not build (see $WORK/a.log)"
 [ ! -f "$MARK/real_ran" ] && pass "real node dropped from the build"           || fail "real node still built (not replaced)"
@@ -101,11 +101,11 @@ fi
 # --- Test B: repeatable (override producer AND core) ---
 rm -f "$MARK"/* ; rm -rf "$WORK/target" "$WORK"/*/target
 ( cd "$WORK" && "$AEB" \
-    --overrideDep "producer/.build.ae=producer/.getFromGhReleases.ae" \
-    --overrideDep "core/.build.ae=core/.getFromGhReleases.ae" \
+    --override-dep "producer/.build.ae=producer/.getFromGhReleases.ae" \
+    --override-dep "core/.build.ae=core/.getFromGhReleases.ae" \
     consumer/.build.ae ) >"$WORK/b.log" 2>&1
 if [ -f "$MARK/sub_ran" ] && [ -f "$MARK/core_sub_ran" ] && [ ! -f "$MARK/real_ran" ] && [ ! -f "$MARK/core_real_ran" ]; then
-    pass "two --overrideDep flags both took effect"
+    pass "two --override-dep flags both took effect"
 else
     fail "repeat override incomplete (see $WORK/b.log)"
 fi
@@ -120,7 +120,7 @@ else
 fi
 
 # --- Test D: a non-existent substitute is rejected ---
-( cd "$WORK" && "$AEB" --overrideDep "producer/.build.ae=producer/.nope.ae" consumer/.build.ae ) >"$WORK/d.log" 2>&1
+( cd "$WORK" && "$AEB" --override-dep "producer/.build.ae=producer/.nope.ae" consumer/.build.ae ) >"$WORK/d.log" 2>&1
 drc=$?
 if [ $drc -ne 0 ] && grep -qi "substitute node not found" "$WORK/d.log"; then
     pass "non-existent substitute rejected"
@@ -146,7 +146,7 @@ EOF
 cat > "$ED/cons/.build.ae" <<'EOF'
 import bldr
 import std.io
-main() {
+aeb(cap, io) {
     bldr.build() {
         dep("eng/.build.ae")
         lib = bldr.dep_artifact("eng/.build.ae", "shared_lib")
@@ -159,7 +159,7 @@ EOF
 sed "s#\$ED_MARK#$MARK/read_follow#" "$ED/cons/.build.ae" > "$ED/cons/.build.ae.new"
 mv "$ED/cons/.build.ae.new" "$ED/cons/.build.ae"
 rm -f "$MARK/read_follow"
-( cd "$ED" && "$AEB" --overrideDep "eng/.build.ae=eng/.getFromGitHubReleases.ae" cons/.build.ae ) >"$WORK/e.log" 2>&1
+( cd "$ED" && "$AEB" --override-dep "eng/.build.ae=eng/.getFromGitHubReleases.ae" cons/.build.ae ) >"$WORK/e.log" 2>&1
 got_lib="$(cat "$MARK/read_follow" 2>/dev/null || true)"
 if [ "$got_lib" = "/fetched/lib.so" ]; then
     pass "dep_artifact read follows the substitution (got the substitute's value)"
@@ -190,7 +190,7 @@ node_marks B1 'dep("C/.build.ae")'      drop_B1
 node_marks B2 ''                        drop_B2
 node_marks A  'dep("B1/.build.ae")'     drop_A
 rm -f "$MARK"/drop_*
-( cd "$FD" && "$AEB" --overrideDep "B1/.build.ae=B2/.build.ae" A/.build.ae ) >"$WORK/f.log" 2>&1
+( cd "$FD" && "$AEB" --override-dep "B1/.build.ae=B2/.build.ae" A/.build.ae ) >"$WORK/f.log" 2>&1
 if [ -f "$MARK/drop_B2" ] && [ ! -f "$MARK/drop_B1" ] && [ ! -f "$MARK/drop_C" ]; then
     pass "dep made dead by the substitution is dropped (C not built)"
 else
@@ -220,7 +220,7 @@ gnode B2 ''                                      dia_B2
 gnode D  'dep("C/.build.ae")'                    dia_D
 gnode A  'dep("B1/.build.ae") dep("D/.build.ae")' dia_A
 rm -f "$MARK"/dia_*
-( cd "$GD" && "$AEB" --overrideDep "B1/.build.ae=B2/.build.ae" A/.build.ae ) >"$WORK/g.log" 2>&1
+( cd "$GD" && "$AEB" --override-dep "B1/.build.ae=B2/.build.ae" A/.build.ae ) >"$WORK/g.log" 2>&1
 if [ -f "$MARK/dia_B2" ] && [ -f "$MARK/dia_C" ] && [ -f "$MARK/dia_D" ] && [ ! -f "$MARK/dia_B1" ]; then
     pass "dep still shared after the substitution is kept (diamond)"
 else

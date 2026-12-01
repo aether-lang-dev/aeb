@@ -139,6 +139,28 @@ making it safe in aeb, because under `--sandbox` aeb never lets an untrusted
 build's entrypoint *choice* disable containment: the enforcement is the
 host-imposed preload, independent of what the file declared.
 
+## Shipped first: sealing, the compile-time half (2026-12-01)
+
+Before any runtime grant grammar, the entrypoint already carries a
+compile-time declaration. The names after `cap` are the standard modules
+with ambient authority the node may use:
+
+```aether
+import std.os
+aeb(cap, os) { ... }
+```
+
+transform-ae seals every function body of the node with Aether's `seal
+except` (../aether/docs/hide-and-seal.md); undeclared `os.system` is E0304.
+This is the name layer — what the build file's own code can reach — and it
+is not containment: a project module or SDK it calls can still do anything,
+because `seal` does not reach through a call. The runtime grants below are
+the containment layer, and `--sandbox` already enforces one. The two
+compose: sealing makes the authority a node takes visible on its first line;
+the sandbox bounds what any code in the build can do. (A `capabilities()`
+helper as sketched below would itself be sealed, and so would declare
+`aeb(cap, sandbox)`.)
+
 ## The grant grammar (inside `aeb(cap)`)
 
 The verbs are Aether's sandbox vocabulary, verbatim — anyone who knows

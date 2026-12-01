@@ -381,6 +381,7 @@ _explain(file: string, forward: ptr, reverse: ptr) {
     lines = split_lines(text)
     n = list.size(lines)
     desc = ""
+    declared = ""
     pkgs = ""
     npkgs = 0
     builders = ""
@@ -407,6 +408,11 @@ _explain(file: string, forward: ptr, reverse: ptr) {
             if string.length(builders) > 0 { builders = string.concat(builders, ", ") }
             builders = string.concat(builders, b)
         }
+        if string.starts_with(l, "aeb(") == 1 {
+            cl = string.index_of(l, ")")
+            cm = string.index_of(l, ",")
+            if cm > 0 && cl > cm { declared = string.trim(string.substring(l, cm + 1, cl)) }
+        }
         t = string.trim(l)
         if string.starts_with(t, "//") == 0 {
             if string.contains(t, "os.system(") == 1 || string.contains(t, "os.exec(") == 1 || string.contains(t, "os.run") == 1 {
@@ -422,6 +428,11 @@ _explain(file: string, forward: ptr, reverse: ptr) {
         if string.length(own) > 0 { builders = "none" }
     }
     println("  builders    ${builders}")
+    if string.length(declared) > 0 {
+        println("  declares    ${declared}   (the authority it is handed: aeb(cap, ${declared}))")
+    } else {
+        println("  declares    nothing beyond its imports (sealed: no os, fs, io, net)")
+    }
     if string.length(own) > 0 {
         println("  commands    runs its own (os.system/os.exec/os.run at ${own}): read them, aeb cannot")
     }

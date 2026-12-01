@@ -2,11 +2,25 @@
 
 ## Unreleased
 
-One change breaks build files: a package `dep()` must name its ecosystem.
-`dep("org.x:y:1.0")` is now an error; write `dep("maven:org.x:y:1.0")`.
+Needs Aether 0.927.0 or later (was 0.898.0): sealing build files relies on
+`seal except` fixes up to 0.927. Fetches 0.958.0 when it has to fetch one.
+
+Two changes break build files. A package `dep()` must name its ecosystem:
+`dep("org.x:y:1.0")` is now an error; write `dep("maven:org.x:y:1.0")`. And
+a build file that uses `os`, `fs`, `io` (or another std module with ambient
+authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
 
 ### Changed
 
+- **A build file reaches only what it declares.** Every function in a build
+  file is sealed (Aether's `seal except`): it may use what it imports, but a
+  std module with ambient authority (`os`, `fs`, `io`, `file`, `dir`, `net`,
+  `http`, ...) only when its entrypoint names it, `aeb(cap, os) {`. An
+  undeclared `os.system(...)` is a compile error, and aeb says what to add.
+  aeb's SDKs and a project's own modules are admitted. `aeb explain` shows
+  what a build file declares. Legibility, not a sandbox: `--sandbox` is the
+  containment. A legacy `main()` build file has no way to declare, so one
+  that shells out moves to `aeb(cap, os)`.
 - **A package `dep()` names its ecosystem: `maven:`, `npm:` or `git:`.** A
   bare coordinate such as `dep("org.slf4j:slf4j-api:2.0.13")` stops the build
   before anything compiles and names the spelling to use,
@@ -22,6 +36,8 @@ One change breaks build files: a package `dep()` must name its ecosystem.
   takes (`"maven idiomatic"`). Anything else used to be stored and then match
   nothing, so `source_layout("maven")` — the migration guide's own spelling,
   now corrected — compiled no sources and said nothing.
+- **`--overrideDep` is now `--override-dep`**, like every other option. The
+  old spelling is not kept; it is refused as an unknown option.
 - **An option aeb does not know is an error (exit 2).** It used to fall
   through to the whole-tree scan, so a mistyped `aeb --rdep x` built the
   whole tree.

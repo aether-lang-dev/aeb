@@ -42,7 +42,7 @@ import std.os
 import std.io
 import std.string
 
-aeb(cap) {
+aeb(cap, os, io) {
     d = os.getenv("MARK_DIR")
     _w = io.write_file("${d}/lib.done", "1")
     if string.equals(os.getenv("FAIL_LIB"), "1") == 1 { return 1 }
@@ -56,7 +56,7 @@ import std.os
 import std.io
 import std.file
 
-aeb(cap) {
+aeb(cap, os, io, file) {
     bldr.build() {
         dep("lib/.build.ae")
     }

@@ -146,7 +146,7 @@ import bldr
 import aether
 import std.aebitest
 
-aeb(cap) {
+aeb(cap, aebitest) {
     if aebitest.marker() != 7 { println("build file: wrong marker") }
     bldr.build() {
         aether.program() {

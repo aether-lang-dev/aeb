@@ -242,7 +242,7 @@ aeb is written in Aether, so it needs the [Aether toolchain](https://github.com/
 (`ae`) first.
 
 Release builds and bootstrap downloads use Aether **0.958.0** (`AETHER_FETCH`).
-The minimum supported version is **0.898.0** (`AETHER_PIN`); a newer
+The minimum supported version is **0.927.0** (`AETHER_PIN`); a newer
 installed toolchain is accepted, and an explicit `AETHER=/path/to/ae` selects
 the toolchain to use.
 
@@ -381,6 +381,26 @@ the whole tree implicitly; scoping is always explicit (name a target, or
 Build files declare their entrypoint as `aeb(cap)` (the capability the
 trusted host injects; legacy `main()` also works) — see the examples above
 and [docs/design/capability-entrypoint.md](docs/design/capability-entrypoint.md).
+
+**A build file reaches only what it declares.** Every function in a build
+file is sealed: it may use the modules and names it imports, but not a
+standard module that carries ambient authority (`os`, `fs`, `io`, `file`,
+`dir`, `net`, `http`, ...) unless its entrypoint names it:
+
+```aether
+import bldr
+import std.os
+aeb(cap, os) {                      // this build file runs commands itself
+    bldr.build() {
+        rc = os.system("./generate.sh")
+    }
+}
+```
+
+Without the `os` there, `os.system` is a compile error (`E0304`) and aeb
+says what to add. aeb's SDKs and your project's own modules are admitted:
+they are where commands belong. `aeb explain <file>` shows what a build file
+declares. This is legibility, not a sandbox; `--sandbox` is the containment.
 
 aeb auto-detects Podman's socket and sets `DOCKER_HOST` so TestContainers
 works without a daemon.

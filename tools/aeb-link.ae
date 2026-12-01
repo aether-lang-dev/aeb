@@ -1123,11 +1123,22 @@ main() {
             // previous run's .c is still on disk, so carrying on would link the
             // OLD graph and exit 0 with the type error scrolled past: a stale,
             // falsely green build. Delete that .c so nothing can link it.
-            ac_rc = _sh_link(ac_cmd)
+            ac_log = string.concat(c_out, ".log")
+            ac_rc = _sh_link(string.concat(ac_cmd, " > ${ac_log} 2>&1"))
+            ac_text, _alerr = io.read_file(ac_log)
+            if string.length(ac_text) > 0 { _wo = io.stdout_write(ac_text) }
             if ac_rc != 0 {
                 _rm = _sh_link(string.concat("rm -f ", c_out))
                 println("aeb-link: FATAL — ${file_path} does not compile (the error above).")
                 println("aeb-link:   stopping rather than building from its last good version.")
+                // A build file reaches only what it declares (transform-ae
+                // seals each function body). Say so where it bites.
+                if string.contains(ac_text, "E0304") == 1 {
+                    println("aeb-link:   ${file_path} uses a module it has not declared. A build file reaches os, fs,")
+                    println("aeb-link:   io, net and the other std modules with ambient authority only when its")
+                    println("aeb-link:   entrypoint names them: aeb(cap, os) { ... }. Better, move the commands into an")
+                    println("aeb-link:   SDK (lib/ or the project's .aeb/lib/<name>) and call that.")
+                }
                 exit(1)
             }
 

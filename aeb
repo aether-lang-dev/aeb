@@ -846,8 +846,8 @@ while [[ $i -le $# ]]; do
             export AEB_VET_TOOLS="${AEB_VET_TOOLS}"$'\n'"${!i}"
         fi
         export AEB_VET=1   # naming a tool implies --vet
-    elif [[ "$a" == "--overrideDep" ]]; then
-        # --overrideDep <real-node>=<substitute-node> — SUBSTITUTE one build
+    elif [[ "$a" == "--override-dep" ]]; then
+        # --override-dep <real-node>=<substitute-node> — SUBSTITUTE one build
         # node for another. Every dep("<real>") edge is relabelled to
         # <substitute>, a normal aeb node the dev authors (e.g. a
         # <dir>/.getFromGhReleases.ae that fetches a prebuilt from GH releases
@@ -860,7 +860,7 @@ while [[ $i -le $# ]]; do
         # (See asks/REPLY-generate-consumer-manifest-and-override-dep.md.)
         i=$((i + 1))
         if [[ $i -gt $# ]]; then
-            echo "aeb: --overrideDep requires '<real-node>=<substitute-node>'" >&2
+            echo "aeb: --override-dep requires '<real-node>=<substitute-node>'" >&2
             exit 1
         fi
         _od="${!i}"
@@ -868,7 +868,7 @@ while [[ $i -le $# ]]; do
         _od_real="${_od%%=*}"
         _od_sub="${_od#*=}"
         if [[ "$_od_sub" == "$_od" || -z "$_od_real" || -z "$_od_sub" ]]; then
-            echo "aeb: --overrideDep malformed (expected '<real>=<substitute>'): $_od" >&2
+            echo "aeb: --override-dep malformed (expected '<real>=<substitute>'): $_od" >&2
             exit 1
         fi
         # Accept and strip a dep("...") wrapper on either side.
@@ -877,7 +877,7 @@ while [[ $i -le $# ]]; do
         _od_sub="$(_od_strip "$_od_sub")"
         # The substitute must be an existing .ae build file (the dev authors it).
         if [[ ! -f "$_od_sub" ]]; then
-            echo "aeb: --overrideDep substitute node not found: $_od_sub (must be an existing .ae build file)" >&2
+            echo "aeb: --override-dep substitute node not found: $_od_sub (must be an existing .ae build file)" >&2
             exit 1
         fi
         _od_entry="${_od_real}"$'\t'"${_od_sub}"

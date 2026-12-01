@@ -79,7 +79,7 @@ out_name_() -> string {
     return "prog"
 }
 
-aeb(cap) {
+aeb(cap, os) {
     bldr.build() {
         c.program() {
             h = os.getenv("AETHER_HOME")

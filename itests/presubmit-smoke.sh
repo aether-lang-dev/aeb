@@ -254,7 +254,7 @@ import meta(desc)
 import std.os
 import std.string
 
-main() {
+aeb(cap, os) {
     bldr.build() {
         ctx = builder_context()
         meta.desc(ctx, "Must be green before push")
@@ -319,7 +319,7 @@ write_probe() {
 import bldr
 import std.os
 
-main() {
+aeb(cap, os) {
     bldr.build() {
         ctx = builder_context()
         dep("alpha/.build.ae")
@@ -364,7 +364,7 @@ import bldr
 import std.os
 import std.string
 
-main() {
+aeb(cap, os) {
     bldr.build() {
         ctx = builder_context()
         dep("alpha/.build.ae")
