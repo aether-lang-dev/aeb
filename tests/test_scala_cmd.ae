@@ -138,12 +138,10 @@ main() {
             spec.assert_str_eq(_test_root_of("/proj/scala", m),
                 "/proj/scala/src/test/scala", "maven idiomatic narrows the root")
         }
-        spec.it("an unrecognised layout does not narrow") callback {
-            m = map.new()
-            source_layout(m, "flat")
-            spec.assert_str_eq(_test_root_of("/proj/scala", m), "/proj/scala",
-                "only the known layout changes behaviour")
-        }
+        // An unrecognised layout used to be stored and then not narrow
+        // anything; since 632bec2 the setter refuses it and stops the node
+        // (bldr._setter_word, tests/test_setter_words.ae), so it cannot be
+        // called here without exiting.
     }
 
     return spec.run_summary(fw)
