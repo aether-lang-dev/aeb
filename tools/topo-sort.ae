@@ -68,9 +68,39 @@ split_words(s: string, out: ptr) {
     }
 }
 
+// cycle_message(stack, file) — the cycle that reaching `file` again closes:
+// the path on the DFS stack from file's first occurrence to the top, then
+// back to file. One edge per line, so the edge to delete is in front of you
+// (asks/cycle-error-names-the-cycle.md). A self-edge is one line.
+cycle_message(stack: ptr, file: string) {
+    n = list.size(stack)
+    start = 0
+    k = 0
+    while k < n {
+        s, _ = list.get_string(stack, k)
+        if string.equals(s, file) == 1 { start = k }
+        k = k + 1
+    }
+    out = "error: circular dependency:\n"
+    k = start
+    while k < n {
+        from, _ = list.get_string(stack, k)
+        to = file
+        closes = "   (closes the cycle)"
+        if k + 1 < n {
+            to, _ = list.get_string(stack, k + 1)
+            closes = ""
+        }
+        out = string.concat(out, "  ${from}  ->  ${to}${closes}\n")
+        k = k + 1
+    }
+    return out
+}
+
 // Recursive DFS visit. file_deps maps file -> space-separated dep list.
-// visited_map maps file -> "visiting" or "done". order is the output post-order.
-dfs_visit(file: string, file_deps: ptr, visited_map: ptr, order: ptr) {
+// visited_map maps file -> "visiting" or "done". order is the output
+// post-order. stack is the current path (the "visiting" nodes, in order).
+dfs_visit(file: string, file_deps: ptr, visited_map: ptr, order: ptr, stack: ptr) {
     if map.has(visited_map, file) == 1 {
         cur, _ = map.get(visited_map, file)
         if cur == "done" { return 0 }
@@ -78,11 +108,12 @@ dfs_visit(file: string, file_deps: ptr, visited_map: ptr, order: ptr) {
             // Pure stderr write (was a `printf ... >&2` shell-out — cmd.exe can't
             // do the >&2 redirect / quoting on Windows). io.stderr_write keeps the
             // stderr semantics with no shell.
-            _e = io.stderr_write(string.concat("error: circular dependency involving ", string.concat(file, "\n")))
+            _e = io.stderr_write(cycle_message(stack, file))
             exit(1)
         }
     }
     _mp1 = map.put(visited_map, file, "visiting")
+    _sp = list.add(stack, file)
     deps_str = ""
     if map.has(file_deps, file) == 1 {
         deps_str, _ = map.get_string(file_deps, file)
@@ -95,10 +126,11 @@ dfs_visit(file: string, file_deps: ptr, visited_map: ptr, order: ptr) {
         dep, _ = list.get_string(deps_list, i)
         // Only follow deps that are themselves in the input set
         if map.has(file_deps, dep) == 1 {
-            dfs_visit(dep, file_deps, visited_map, order)
+            dfs_visit(dep, file_deps, visited_map, order, stack)
         }
         i = i + 1
     }
+    list.remove(stack, list.size(stack) - 1)
     _mp2 = map.put(visited_map, file, "done")
     _la = list.add(order, file)
     return 0
@@ -142,11 +174,12 @@ main() {
 
     visited_map = map.new()
     order = list.new()
+    stack = list.new()
     fcount = list.size(files)
     j = 0
     while j < fcount {
         f, _ = list.get_string(files, j)
-        dfs_visit(f, file_deps, visited_map, order)
+        dfs_visit(f, file_deps, visited_map, order, stack)
         j = j + 1
     }
 

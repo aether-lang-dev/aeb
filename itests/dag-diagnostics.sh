@@ -42,8 +42,8 @@
 #
 # --- 2. A dependency cycle --------------------------------------------------
 #
-# topo-sort detects a cycle, writes "error: circular dependency involving
-# <file>" to stderr and exits 1. aeb-main ran it through bldr._sh_capture and
+# topo-sort detects a cycle, writes "error: circular dependency:" and the
+# cycle, edge by edge, to stderr and exits 1. aeb-main ran it through bldr._sh_capture and
 # checked only that call's SECOND return — which is an EXECUTION error ("could
 # the process start"), not an exit status, the same os.exec trap AGENTS.md
 # documents for probes. A topo-sort that ran and exited 1 therefore looked
@@ -199,6 +199,17 @@ if grep -q "circular dependency" "$TMP/out"; then
     pass "the cycle is named"
 else
     fail "no circular-dependency diagnostic"
+    sed 's/^/        /' "$TMP/out" | tail -10
+fi
+
+# Every edge of the cycle is shown, and the one that closes it is marked
+# (asks/cycle-error-names-the-cycle.md): with only "involving a/.build.ae" the
+# edge to delete had to be found by grepping dep() lines by hand.
+if grep -q "a/.build.ae  ->  b/.build.ae" "$TMP/out" \
+   && grep -q "b/.build.ae  ->  a/.build.ae   (closes the cycle)" "$TMP/out"; then
+    pass "the cycle's edges are listed, the closing one marked"
+else
+    fail "the cycle's edges are not listed"
     sed 's/^/        /' "$TMP/out" | tail -10
 fi
 

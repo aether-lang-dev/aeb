@@ -1,7 +1,9 @@
 # A dependency-cycle error should show the cycle
 
 **From:** a review of David Nelson's Casper (`../casper2`), 2026-11-19
-**Status:** open, not started. A small fix.
+**Status:** done 2026-12-01. `tools/topo-sort.ae` keeps the DFS path and
+prints it (`cycle_message`); `itests/dag-diagnostics.sh` round 3 checks the
+edges. The arrow is `->`, not `→`, so the message stays ASCII on any console.
 
 ## What happens today
 
