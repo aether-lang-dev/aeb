@@ -1545,6 +1545,12 @@ go.go_test()
 
 ```aether
 import rust
+// rustc directly, one node per in-tree crate, no Cargo: dep() edges become
+// --extern / -L dependency= (lib, proc-macro, cdylib, bin)
+dep("crates/util/.build.ae")
+rust.rustc() { crate_type("bin") }      // crate_root, edition, cfg, features
+rust.rustc_test()                       // rustc --test, run, count
+// or hand a crate (and its crates.io deps) to Cargo:
 rust.cargo_project() { crate_name("…") edition("2021") crate_type("cdylib") }
 rust.cargo_workspace() { … }    // root-level workspace Cargo.toml
 rust.cargo_crate() { … }        // workspace member Cargo.toml

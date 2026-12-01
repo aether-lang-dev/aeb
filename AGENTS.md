@@ -456,6 +456,29 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   build stage (compile, test, resolve, package, ...): `aeb` does it vs a
   native build tool does it (`delegated`), with `file:line` evidence;
   `tools/check-sdk-ladder.py` keeps it in step with `lib/`.
+- `lib/rust/module.ae` `rust.rustc()` / `rust.rustc_test()` — **Rust Tier 1
+  (2026-12-01): rustc directly, one node per in-tree crate, no Cargo.** The
+  argument shapes are Cargo's own, established by a spike that regenerated
+  `cargo build -vv`'s 25 commands for a 13-crate workspace from `cargo
+  metadata` alone and matched every one: `--extern` gets `.rmeta`/`.rlib`
+  (`.rlib` when the dependent links), a proc-macro is `--crate-type
+  proc-macro -C prefer-dynamic --extern proc_macro` and dependents link its
+  `.so`, host-built crates (proc-macros and what they use) carry no
+  `-C debuginfo=2`, members get `-C incremental` and no `--cap-lints`, and
+  build scripts see `CARGO_CFG_*` from `rustc --print cfg` minus `feature`
+  and `debug_assertions`. Tier 1 implements the in-tree subset (lib,
+  proc-macro, cdylib, bin; no build scripts, no crates.io) and publishes
+  `rust_crate` ("name=path") + `rust_dep_dirs_including_transitive`; a cdylib
+  also publishes `shared_library_deps_including_transitive`. Reuse key: the
+  command line plus the content of rustc's own dep-info inputs and the
+  `--extern` files. `itests/rust-rustc-tier1.sh` runs with no cargo on PATH.
+  **Tier 2 (not built):** crates.io via `cargo metadata` as the resolver only
+  (an `aeb cargo add` writing one node per crate), build scripts run by aeb
+  (OUT_DIR, `cargo:`/`cargo::` lines fed to the next rustc; follow Cargo's
+  `custom_build.rs`, MIT), a crate needed for both host and target as two
+  units. A crate graph is all-Cargo or all-rustc, never mixed (two copies of
+  a dep are two distinct crates). rules_rust (~/scm/rules_rust, Apache-2.0,
+  reference only) needs a NOTICE entry if its Starlark is ported closely.
 - `lib/webhook/module.ae` — outbound webhook trigger SDK (core, not
   language-specific). `webhook.fire() { url(...) on(...) }` invokes
   a URL when a pipeline node is reached — aeb as the producer side

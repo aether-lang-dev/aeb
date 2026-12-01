@@ -1,0 +1,33 @@
+// rust.rustc_cmd: the rustc command line for one crate, with the argument
+// shapes Cargo itself uses (checked against `cargo build -vv`).
+import std.spec
+import rust (rustc_cmd)
+import std.list
+import std.string
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "rust.rustc_cmd") {
+        spec.it("a lib, with a dep, a feature and a cfg") callback {
+            cfgs = list.new()
+            _c = list.add(cfgs, "fast")
+            ext = list.new()
+            _e = list.add(ext, "util=/t/util/libutil.rlib")
+            dirs = list.new()
+            _d = list.add(dirs, "/t/util")
+            got = rustc_cmd("rustc", "app", "2021", "lib", "/s/src/lib.rs", "/t/app", "", "abc", 0, cfgs, "json", ext, dirs, 0)
+            spec.assert_str_eq(got, "'rustc' --crate-name app --edition=2021 '/s/src/lib.rs' --crate-type lib --emit=dep-info,link --out-dir '/t/app' -C debuginfo=2 -C metadata=abc --cfg 'feature=\"json\"' --cfg 'fast' -L 'dependency=/t/util' --extern 'util=/t/util/libutil.rlib'", "lib")
+        }
+        spec.it("a proc-macro links proc_macro and prefers dynamic") callback {
+            got = rustc_cmd("rustc", "m", "2021", "proc-macro", "/s/lib.rs", "/t", "", "x", 0, list.new(), "", list.new(), list.new(), 0)
+            spec.assert_true(string.contains(got, "--crate-type proc-macro --emit=dep-info,link -C prefer-dynamic") == 1, got)
+            spec.assert_true(string.ends_with(got, "--extern proc_macro") == 1, got)
+        }
+        spec.it("--test writes one binary with -o, and release optimises") callback {
+            got = rustc_cmd("rustc", "u", "2018", "lib", "/s/lib.rs", "/t", "/t/u-test", "x", 1, list.new(), "", list.new(), list.new(), 1)
+            spec.assert_true(string.contains(got, "--test --emit=dep-info,link -o '/t/u-test' -C opt-level=3") == 1, got)
+            spec.assert_true(string.contains(got, "--crate-type") == 0, "no crate type under --test")
+        }
+    }
+    return spec.run_summary(fw)
+}

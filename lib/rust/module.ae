@@ -1908,3 +1908,343 @@ builder consumer_example(): int {
     _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
     return 0
 }
+
+// ===========================================================================
+// rust.rustc / rust.rustc_test — Tier 1: rustc directly, no Cargo.
+//
+// One node is one crate, compiled by rustc with the --extern and
+// -L dependency= arguments its dep() edges supply, the way lib/java's javac
+// works with a classpath. For in-tree crates that depend on std and on each
+// other (crates.io crates are Cargo's, through cargo_project, until Tier 2).
+// The argument shapes follow what Cargo itself passes (checked command for
+// command against `cargo build -vv` in the 2026-12-01 spike):
+//
+//   lib         --crate-type lib --emit=dep-info,link   -> lib<name>.rlib
+//   proc-macro  --crate-type proc-macro -C prefer-dynamic --extern proc_macro
+//               (built for the host; dependents link its .so)
+//   cdylib      --crate-type cdylib                      -> lib<name>.so,
+//               published as a shared library (the JNI/ctypes handoff)
+//   bin         --crate-type bin                         -> <name>
+//
+// A dependent of a library gets `--extern <name>=<its rlib>` for each direct
+// dep and `-L dependency=<dir>` for every transitive one. Each node publishes
+// `rust_crate` ("name=path") and `rust_dep_dirs_including_transitive`.
+//
+//   rust.rustc() {
+//       crate_name("util")          // default: the module dir's name
+//       crate_type("lib")           // lib | proc-macro | cdylib | bin
+//       edition("2021")             // default 2021
+//       crate_root("src/lib.rs")    // default src/lib.rs (src/main.rs for bin)
+//       cfg("feature=\"fast\"")     // repeatable, verbatim to --cfg
+//       features("fast,json")       // each becomes --cfg feature="x"
+//       profile("release")          // -C opt-level=3; default -C debuginfo=2
+//   }
+//   rust.rustc_test() { ... }       // the same crate built with --test, run,
+//                                   // and its `test result:` lines counted
+//
+// A crate is not recompiled when its key is unchanged: the rustc command line
+// and the content of every source rustc itself listed (--emit=dep-info) and
+// of every --extern file. A missing or unreadable file means "compile".
+// ===========================================================================
+
+// crate_root("src/lib.rs") — the crate's root source file, module-relative.
+crate_root(_ctx: ptr, p: string) {
+    _e = map.put(_ctx, "crate_root", p)
+}
+
+// cfg("x") / cfg("key=\"v\"") — one --cfg, verbatim. Repeatable.
+cfg(_ctx: ptr, c: string) {
+    if map.has(_ctx, "rustc_cfgs") == 0 { _e1 = map.put(_ctx, "rustc_cfgs", list.new()) }
+    l, _ = map.get(_ctx, "rustc_cfgs")
+    _e2 = list.add(l, string.concat(c, ""))
+}
+
+// _rustc_out_name(name, ctype) — the file rustc writes for a crate type.
+_rustc_out_name(name: string, ctype: string) {
+    if string.equals(ctype, "bin") == 1 { return name }
+    if string.equals(ctype, "proc-macro") == 1 || string.equals(ctype, "cdylib") == 1 {
+        return "lib${name}.so"
+    }
+    return "lib${name}.rlib"
+}
+
+// _sq(s) — s in single quotes for sh.
+_sq(s: string) {
+    return string.concat(string.concat("'", string.replace_all(s, "'", "'\\''")), "'")
+}
+
+// rustc_cmd — the rustc invocation for one crate. Pure: tests/test_rustc_cmd.ae.
+//   cfgs, externs ("name=path"), ldirs: lists of strings; test: 1 for --test
+//   (then out_file is the test binary and ctype is ignored).
+rustc_cmd(rustc: string, name: string, edition: string, ctype: string, root_src: string, out_dir: string, out_file: string, meta: string, release: int, cfgs: ptr, features: string, externs: ptr, ldirs: ptr, test: int) {
+    c = "${_sq(rustc)} --crate-name ${name} --edition=${edition} ${_sq(root_src)}"
+    if test == 1 {
+        c = string.concat(c, " --test --emit=dep-info,link -o ${_sq(out_file)}")
+    } else {
+        c = string.concat(c, " --crate-type ${ctype}")
+        if string.equals(ctype, "proc-macro") == 1 {
+            c = string.concat(c, " --emit=dep-info,link -C prefer-dynamic")
+        } else {
+            c = string.concat(c, " --emit=dep-info,link")
+        }
+        c = string.concat(c, " --out-dir ${_sq(out_dir)}")
+    }
+    if release == 1 {
+        c = string.concat(c, " -C opt-level=3")
+    } else {
+        c = string.concat(c, " -C debuginfo=2")
+    }
+    c = string.concat(c, " -C metadata=${meta}")
+    if string.length(features) > 0 {
+        fs_ = string.split(features, ",")
+        fn = string.array_size(fs_)
+        fi = 0
+        while fi < fn {
+            f = string.trim(string.array_get(fs_, fi))
+            if string.length(f) > 0 {
+                fv = string.concat(string.concat("feature=\"", f), "\"")
+                c = string.concat(c, string.concat(" --cfg ", _sq(fv)))
+            }
+            fi = fi + 1
+        }
+        string.array_free(fs_)
+    }
+    i = 0
+    while i < list.size(cfgs) {
+        cf, _ = list.get_string(cfgs, i)
+        c = string.concat(c, " --cfg ${_sq(cf)}")
+        i = i + 1
+    }
+    j = 0
+    while j < list.size(ldirs) {
+        d, _ = list.get_string(ldirs, j)
+        c = string.concat(c, string.concat(" -L ", _sq(string.concat("dependency=", d))))
+        j = j + 1
+    }
+    k = 0
+    while k < list.size(externs) {
+        e, _ = list.get_string(externs, k)
+        c = string.concat(c, " --extern ${_sq(e)}")
+        k = k + 1
+    }
+    if test == 0 && string.equals(ctype, "proc-macro") == 1 {
+        c = string.concat(c, " --extern proc_macro")
+    }
+    return c
+}
+
+// _rustc_dep_args(ctx) — (externs, ldirs) from this node's deps: each dep that
+// is a rustc crate gives its `name=path` (direct) and its transitive dirs.
+_rustc_dep_args(ctx: ptr) {
+    externs = list.new()
+    ldirs = list.new()
+    seen = " "
+    deps, _ = map.get(ctx, "deps")
+    n = list.size(deps)
+    i = 0
+    while i < n {
+        dp, _ = list.get_string(deps, i)
+        dm = bldr._strip_lang(dp)
+        ext = string.trim(bldr._read_dep_artifact(ctx, dm, "rust_crate"))
+        if string.length(ext) > 0 { _a = list.add(externs, ext) }
+        dirs = bldr._read_dep_artifact(ctx, dm, "rust_dep_dirs_including_transitive")
+        dl = string.split(dirs, "\n")
+        dn = string.array_size(dl)
+        di = 0
+        while di < dn {
+            d = string.trim(string.array_get(dl, di))
+            if string.length(d) > 0 && string.contains(seen, " ${d} ") == 0 {
+                seen = string.concat(seen, "${d} ")
+                _b = list.add(ldirs, d)
+            }
+            di = di + 1
+        }
+        string.array_free(dl)
+        i = i + 1
+    }
+    return externs, ldirs
+}
+
+// _rustc_key(cmd, dfile, externs) — the reuse key: the command line, rustc's
+// version, and the content of every input rustc listed in its dep-info file
+// plus every --extern file. "" (compile) when the dep-info file or any input
+// cannot be read.
+_rustc_key(cmd: string, dfile: string, externs: ptr) {
+    text, err = io.read_file(dfile)
+    if string.length(err) > 0 { return "" }
+    parts = list.new()
+    _p0 = list.add(parts, cmd)
+    _p1 = list.add(parts, _rustc_version())
+    first = text
+    nl = string.index_of(text, "\n")
+    if nl >= 0 { first = string.substring(text, 0, nl) }
+    colon = string.index_of(first, ": ")
+    if colon < 0 { return "" }
+    srcs = string.split(string.substring(first, colon + 2, string.length(first)), " ")
+    sn = string.array_size(srcs)
+    si = 0
+    ok = 1
+    while si < sn {
+        sp = string.trim(string.array_get(srcs, si))
+        if string.length(sp) > 0 {
+            h, herr = cache.hash_file(sp)
+            if string.length(herr) > 0 { ok = 0 } else { _p2 = list.add(parts, "${sp} ${h}") }
+        }
+        si = si + 1
+    }
+    string.array_free(srcs)
+    ei = 0
+    while ei < list.size(externs) {
+        e, _ = list.get_string(externs, ei)
+        eq = string.index_of(e, "=")
+        if eq > 0 {
+            ep = string.substring(e, eq + 1, string.length(e))
+            h2, herr2 = cache.hash_file(ep)
+            if string.length(herr2) > 0 { ok = 0 } else { _p3 = list.add(parts, "${ep} ${h2}") }
+        }
+        ei = ei + 1
+    }
+    if ok == 0 { return "" }
+    k, kerr = cache.hash_inputs(parts)
+    if string.length(kerr) > 0 { return "" }
+    return k
+}
+
+// _rustc_opts(ctx, builder_map, test) — the settings for this node's crate:
+// (name, edition, ctype, root, release, cfgs, features).
+_rustc_opts(ctx: ptr, b: ptr, test: int) {
+    source_dir = bldr._get(ctx, "source_dir")
+    name = path.basename(source_dir)
+    edition = "2021"
+    ctype = "lib"
+    root_rel = ""
+    release = 0
+    features = ""
+    cfgs = list.new()
+    if b != null {
+        if map.has(b, "crate_name") == 1 { name, _ = map.get_string(b, "crate_name") }
+        if map.has(b, "edition") == 1 { edition, _ = map.get_string(b, "edition") }
+        if map.has(b, "crate_type") == 1 { ctype, _ = map.get_string(b, "crate_type") }
+        if map.has(b, "crate_root") == 1 { root_rel, _ = map.get_string(b, "crate_root") }
+        if map.has(b, "features") == 1 { features, _ = map.get_string(b, "features") }
+        if map.has(b, "profile") == 1 {
+            pr, _ = map.get_string(b, "profile")
+            if string.equals(pr, "release") == 1 { release = 1 }
+        }
+        if map.has(b, "rustc_cfgs") == 1 { cfgs, _ = map.get(b, "rustc_cfgs") }
+    }
+    name = string.replace_all(name, "-", "_")
+    if string.length(root_rel) == 0 {
+        root_rel = "src/lib.rs"
+        if string.equals(ctype, "bin") == 1 { root_rel = "src/main.rs" }
+    }
+    return name, edition, ctype, path.join(source_dir, root_rel), release, cfgs, features
+}
+
+// rust.rustc() — compile this node's crate with rustc. See the section header.
+builder rustc(): int {
+    ctx = builder_context()
+    if ctx == 0 { return 0 }
+    target_dir = bldr._get(ctx, "target_dir")
+    mod_dir = bldr._get(ctx, "module_dir")
+    bldr._mkdirs(target_dir)
+    name, edition, ctype, root_src, release, cfgs, features = _rustc_opts(ctx, _builder, 0)
+    _w = bldr._setter_word("rust.crate_type", ctype, "lib|rlib|proc-macro|cdylib|bin")
+    if file.exists(root_src) == 0 {
+        println("${mod_dir}: rustc: crate root ${root_src} not found (set crate_root(...))")
+        bldr.fail(ctx, "rustc: crate root not found")
+        return 1
+    }
+    externs, ldirs = _rustc_dep_args(ctx)
+    out_file = path.join(target_dir, _rustc_out_name(name, ctype))
+    meta = bldr._get(ctx, "module_dir")
+    meta_h, _mh = cache.hash_inputs(list_of1(meta))
+    meta_s = string.substring(meta_h, 0, 16)
+    cmd = rustc_cmd("rustc", name, edition, ctype, root_src, target_dir, out_file, meta_s, release, cfgs, features, externs, ldirs, 0)
+    dfile = path.join(target_dir, "${name}.d")
+    keyf = path.join(target_dir, ".rustc.key")
+    key_now = ""
+    if file.exists(out_file) == 1 { key_now = _rustc_key(cmd, dfile, externs) }
+    stored, _se = io.read_file(keyf)
+    if string.length(key_now) > 0 && string.equals(string.trim(stored), key_now) == 1 {
+        println("${mod_dir}: rustc: ${name} up to date")
+    } else {
+        if file.exists(keyf) == 1 { fs.unlink(keyf) }
+        println("${mod_dir}: rustc ${ctype} ${name}")
+        rc = bldr._sh(cmd)
+        if rc != 0 {
+            println("${mod_dir}: rustc FAILED")
+            bldr.fail(ctx, "rustc FAILED")
+            return rc
+        }
+        k2 = _rustc_key(cmd, dfile, externs)
+        if string.length(k2) > 0 { _wk = io.write_file(keyf, string.concat(k2, "\n")) }
+    }
+    // What dependents need: this crate as an --extern, and where to look for
+    // everything it was built against.
+    dirs = target_dir
+    li = 0
+    while li < list.size(ldirs) {
+        ld, _ = list.get_string(ldirs, li)
+        dirs = string.concat(dirs, string.concat("\n", ld))
+        li = li + 1
+    }
+    bldr._write_artifact(ctx, "rust_dep_dirs_including_transitive", dirs)
+    if string.equals(ctype, "bin") == 1 {
+        bldr._write_artifact(ctx, "rust_binary", out_file)
+    } else if string.equals(ctype, "cdylib") == 1 {
+        bldr._write_artifact(ctx, "ldlibdeps", out_file)
+        bldr._write_artifact(ctx, "shared_library_deps_including_transitive", out_file)
+    } else {
+        bldr._write_artifact(ctx, "rust_crate", "${name}=${out_file}")
+    }
+    return 0
+}
+
+// list_of1(s) — a one-element list (for hash_inputs).
+list_of1(s: string) {
+    l = list.new()
+    _a = list.add(l, s)
+    return l
+}
+
+// rust.rustc_test() — build this node's crate with --test, run it, count.
+builder rustc_test(): int {
+    ctx = builder_context()
+    if ctx == 0 { return 0 }
+    target_dir = bldr._get(ctx, "target_dir")
+    mod_dir = bldr._get(ctx, "module_dir")
+    bldr._mkdirs(target_dir)
+    name, edition, ctype, root_src, release, cfgs, features = _rustc_opts(ctx, _builder, 1)
+    if file.exists(root_src) == 0 {
+        println("${mod_dir}: rustc_test: crate root ${root_src} not found (set crate_root(...))")
+        bldr.fail(ctx, "rustc_test: crate root not found")
+        return 1
+    }
+    externs, ldirs = _rustc_dep_args(ctx)
+    test_bin = path.join(target_dir, "${name}-test")
+    cmd = rustc_cmd("rustc", name, edition, ctype, root_src, target_dir, test_bin, "test", release, cfgs, features, externs, ldirs, 1)
+    println("${mod_dir}: rustc --test ${name}")
+    rc = bldr._sh(cmd)
+    if rc != 0 {
+        bldr._record_test_result(ctx, 0, 1)
+        println("${mod_dir}: tests FAILED (did not compile)")
+        bldr.fail(ctx, "rustc --test FAILED")
+        return rc
+    }
+    out_path = path.join(target_dir, "test_output.log")
+    rc_file = path.join(target_dir, "test_exit.rc")
+    exit_code = bldr._sh_tee(_sq(test_bin), out_path, rc_file)
+    out_text, _orerr = fs.read(out_path)
+    cp, cf, ci, cn = _parse_cargo_test_counts(out_text)
+    if exit_code != 0 {
+        if cf == 0 { cf = 1 }
+        bldr._record_test_result_skips(ctx, cp, cf, ci)
+        println("${mod_dir}: tests FAILED")
+        bldr.fail(ctx, "rust tests FAILED")
+        return exit_code
+    }
+    bldr._record_test_result_skips(ctx, cp, cf, ci)
+    println("${mod_dir}: tests PASSED (${cp} passed, ${ci} ignored)")
+    return 0
+}

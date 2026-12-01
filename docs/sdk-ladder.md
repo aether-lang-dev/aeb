@@ -553,10 +553,14 @@ Grammar: ruby.bundle (setters install/rspec/minitest/rubocop), ruby.mri, ruby.ra
 
 ### rust
 
-Grammar: rust.cargo_project, rust.cargo_project_existing, rust.cargo_build, rust.cargo_test_existing, rust.cargo_workspace (manifest only), rust.cargo_crate (manifest only), rust.check, rust.check_workspace, rust.test, rust.test_workspace, rust.build_crate, rust.crate_vendored, rust.crate_registry, rust.crate_registry_features, rust.consumer_example
+Grammar: rust.rustc, rust.rustc_test, rust.cargo_project, rust.cargo_project_existing, rust.cargo_build, rust.cargo_test_existing, rust.cargo_workspace (manifest only), rust.cargo_crate (manifest only), rust.check, rust.check_workspace, rust.test, rust.test_workspace, rust.build_crate, rust.crate_vendored, rust.crate_registry, rust.crate_registry_features, rust.consumer_example
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
+| rust | compile | aeb | lib/rust/module.ae:2163 | `rustc_cmd(` | rust.rustc |
+| rust | test | aeb | lib/rust/module.ae:2226 | `rustc_cmd(` | rust.rustc_test |
+| rust | resolve | aeb | lib/rust/module.ae:2050 | `rust_dep_dirs_including_transitive` | rust.rustc |
+| rust | incremental | module-only | lib/rust/module.ae:2167 | `_rustc_key(` | rust.rustc |
 | rust | compile | delegated | lib/rust/module.ae:1343 | `cargo build` | rust.cargo_project |
 | rust | compile | delegated | lib/rust/module.ae:1231 | `cargo_build_cmd` | rust.cargo_project_existing |
 | rust | compile | delegated | lib/rust/module.ae:1674 | `cargo build -p` | rust.build_crate |

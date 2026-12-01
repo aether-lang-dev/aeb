@@ -44,6 +44,14 @@ authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
 
 ### Added
 
+- **`rust.rustc()` / `rust.rustc_test()`: Rust without Cargo, one node per
+  crate.** An in-tree crate (lib, proc-macro, cdylib or bin) is compiled by
+  `rustc` directly, its `--extern` and `-L dependency=` arguments coming from
+  its `dep()` edges, the way `java.javac()` works with a classpath; a cdylib
+  is published as a shared library for the JNI/ctypes handoff. `rustc_test()`
+  builds the crate with `--test`, runs it and counts the results. A crate is
+  not recompiled while rustc's own dep-info inputs and its dependencies are
+  unchanged. Crates from crates.io still go through `cargo_project()`.
 - **`aeb explain <file>`**: a build file's type, what it says it is for, the
   builders it runs, any commands it runs itself, its deps and dependents, and
   the packages it resolves. **`aeb deps <file>`** and **`aeb rdeps <file>`**
