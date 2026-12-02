@@ -79,6 +79,12 @@ authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
 
 ### Added
 
+- **`maven.plugin("g:a:v", "goal") { config(...) }`: one Maven plugin goal
+  as a step.** aeb writes a throwaway pom holding only that plugin and its
+  configuration and runs that one goal, with no lifecycle; the node's place
+  in the DAG decides the order. `java.javac() { source_root(dir) }` compiles
+  what a generator wrote. Needs `mvn` for that step only, and fails without
+  it rather than skipping.
 - **Rust Tier 2: crates.io crates and build scripts, still rustc with no
   Cargo at build time.** `aeb cargo add serde@1+derive itoa` has Cargo
   resolve the closure once and writes one build file per crate (two for a

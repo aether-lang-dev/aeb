@@ -1528,6 +1528,19 @@ java.shade("com.Main", "app.jar")
 ```
 
 ```aether
+import maven
+// One Maven plugin goal as a step: aeb writes a throwaway pom with just this
+// plugin and runs `mvn g:a:v:goal`, no lifecycle. The DAG decides the order.
+maven.plugin("org.xolstice.maven.plugins:protobuf-maven-plugin:0.6.1", "compile") {
+    config("protoSourceRoot", "{source_dir}/proto")
+    config("outputDirectory", "{target_dir}/generated-sources/protobuf")
+}
+java.javac() { source_root("{target_dir}/generated-sources/protobuf") }
+// The Maven dependency nodes `aeb mvn add` writes:
+maven.jar_maven("g:a:v", "<sha256>")    // also maven.pom_maven, maven.jar_bundle, maven.mvn_repo
+```
+
+```aether
 import kotlin
 kotlin.kotlinc()
 kotlin.kotlinc_test()

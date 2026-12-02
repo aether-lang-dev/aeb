@@ -806,6 +806,133 @@ _jar_bundle_node(ctx: ptr, bm: ptr) {
     return _maven_publish(ctx, text)
 }
 
+// ---- A Maven plugin goal as a step (TODO 25, rung b) ----
+//
+//   maven.plugin("org.xolstice.maven.plugins:protobuf-maven-plugin:0.6.1", "compile") {
+//       config("protocExecutable", "/usr/bin/protoc")
+//       config("protoSourceRoot", "{source_dir}/proto")
+//       config("outputDirectory", "{target_dir}/generated-sources/protobuf")
+//       config_xml("<includes><include>**/*.proto</include></includes>")
+//   }
+//   java.javac() { generated_sources("{target_dir}/generated-sources/protobuf") }
+//
+// Maven may do a job; it may not decide the order of jobs. So aeb writes a
+// throwaway pom holding just this plugin and its <configuration>, and runs
+// `mvn -B g:a:v:goal` against it: one mojo, no lifecycle, no reactor, no
+// other plugin. The node's place in the DAG is the order. Needs `mvn` for
+// this step only, and fails (does not skip) without it: a code generator that
+// quietly did nothing would leave its dependents compiling stale or no code.
+//
+// {source_dir} and {target_dir} in a config value are this node's dirs (the
+// same placeholders post_build takes). A value is XML-escaped; config_xml
+// takes raw XML for a nested parameter (a list, a map). The pom's
+// <build><directory> is <target_dir>/mvn-plugin, created first: mojos expect
+// ${project.build.directory} to exist because the lifecycle would have made
+// it. Packaging is jar, since mojos commonly skip a pom-packaged project.
+//
+// Not here yet: an up-to-date skip (it runs every build; that wants declared
+// inputs and outputs, asks/declared-inputs-outputs-up-to-date-skip.md), and a
+// plugin that adds a source root to the model: say where it writes with
+// config(...) and hand that dir to the next builder yourself.
+
+config(_ctx: ptr, name: string, value: string) {
+    _plugin_cfg_add(_ctx, string.concat(string.concat(string.concat(string.concat("<", name), ">"), _xml_escape(value)), string.concat(string.concat("</", name), ">")))
+}
+config_xml(_ctx: ptr, xml: string) {
+    _plugin_cfg_add(_ctx, xml)
+}
+_plugin_cfg_add(ctx: ptr, xml: string) {
+    if map.has(ctx, "mvn_plugin_cfg") == 0 { _e = map.put(ctx, "mvn_plugin_cfg", list.new()) }
+    cl, _ = map.get(ctx, "mvn_plugin_cfg")
+    _a = list.add(cl, string.concat(xml, ""))
+}
+
+// _xml_escape(s) — pure: &, <, > and " as entities.
+_xml_escape(s: string) -> string {
+    out = string.replace_all(s, "&", "&amp;")
+    out = string.replace_all(out, "<", "&lt;")
+    out = string.replace_all(out, ">", "&gt;")
+    out = string.replace_all(out, "\"", "&quot;")
+    return out
+}
+
+// _plugin_dirs(s, source_dir, target_dir) — pure: {source_dir}/{target_dir}.
+_plugin_dirs(s: string, source_dir: string, target_dir: string) -> string {
+    out = string.replace_all(s, "{source_dir}", source_dir)
+    return string.replace_all(out, "{target_dir}", target_dir)
+}
+
+// plugin_pom_xml(gav, config_xml, build_dir) — pure: the throwaway pom.
+// "" when gav is not group:artifact:version. Tested in tests/test_maven_plugin.ae.
+plugin_pom_xml(gav: string, config_xml: string, build_dir: string) -> string {
+    parts = string.split(gav, ":")
+    if string.array_size(parts) != 3 { string.array_free(parts); return "" }
+    g = string.concat(string.array_get(parts, 0), "")
+    a = string.concat(string.array_get(parts, 1), "")
+    v = string.concat(string.array_get(parts, 2), "")
+    string.array_free(parts)
+    x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    x = string.concat(x, "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n")
+    x = string.concat(x, "  <modelVersion>4.0.0</modelVersion>\n")
+    x = string.concat(x, "  <groupId>aeb.step</groupId>\n  <artifactId>step</artifactId>\n  <version>0</version>\n")
+    x = string.concat(x, "  <packaging>jar</packaging>\n")
+    x = string.concat(x, "  <build>\n    <directory>${build_dir}</directory>\n    <plugins>\n      <plugin>\n")
+    x = string.concat(x, "        <groupId>${g}</groupId>\n        <artifactId>${a}</artifactId>\n        <version>${v}</version>\n")
+    x = string.concat(x, "        <configuration>${config_xml}</configuration>\n")
+    x = string.concat(x, "      </plugin>\n    </plugins>\n  </build>\n</project>\n")
+    return x
+}
+
+// plugin_cmd(pom, gav, goal) — pure: the one mojo, batch mode.
+plugin_cmd(pom: string, gav: string, goal: string) -> string {
+    return "mvn -B -q -f '${pom}' ${gav}:${goal}"
+}
+
+builder plugin(gav: string, goal: string): int {
+    return _plugin_node(builder_context(), _builder, gav, goal)
+}
+_plugin_node(ctx: ptr, bm: ptr, gav: string, goal: string) {
+    if ctx == 0 { return 0 }
+    mod_dir = bldr._get(ctx, "module_dir")
+    source_dir = bldr._get(ctx, "source_dir")
+    target_dir = bldr._get(ctx, "target_dir")
+    if string.length(os.which("mvn")) == 0 {
+        println("${mod_dir}: maven.plugin ${gav}:${goal}: mvn is not on PATH")
+        bldr.fail(ctx, "maven.plugin: mvn not on PATH")
+        return 1
+    }
+    cfg = ""
+    if bm != null {
+        if map.has(bm, "mvn_plugin_cfg") == 1 {
+            cl, _ = map.get(bm, "mvn_plugin_cfg")
+            n = list.size(cl)
+            i = 0
+            while i < n {
+                c, _ = list.get_string(cl, i)
+                cfg = string.concat(cfg, _plugin_dirs(c, source_dir, target_dir))
+                i = i + 1
+            }
+        }
+    }
+    build_dir = path.join(target_dir, "mvn-plugin")
+    bldr._mkdirs(build_dir)
+    pom = plugin_pom_xml(gav, cfg, build_dir)
+    if string.length(pom) == 0 {
+        println("${mod_dir}: maven.plugin(\"${gav}\") is not group:artifact:version")
+        bldr.fail(ctx, "maven.plugin: not a g:a:v")
+        return 1
+    }
+    pom_path = path.join(build_dir, "pom.xml")
+    _w = io.write_file(pom_path, pom)
+    println("${mod_dir}: mvn ${gav}:${goal} (one goal, no lifecycle)")
+    rc = bldr._sh(plugin_cmd(pom_path, gav, goal))
+    if rc != 0 {
+        bldr.fail(ctx, "maven.plugin ${gav}:${goal} exited ${rc}")
+        return 1
+    }
+    return 0
+}
+
 // maven.test(b) / maven.install(b) — drive an existing Maven project
 // (pom.xml) as-is: the idiomatic verb for any JVM-language binding that
 // runs through Maven (Java/Kotlin/Scala/Clojure/Groovy). Foundation-backed:

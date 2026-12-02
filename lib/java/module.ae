@@ -146,6 +146,41 @@ source_layout(_ctx: ptr, layout: string) {
     _e = map.put(_ctx, "source_layout", layout)
 }
 
+// source_root(dir) — compile the .java files under dir as well (repeatable):
+// a generator's output, such as a maven.plugin step's. Absolute, or relative
+// to the module dir; {source_dir} and {target_dir} are this node's dirs, as
+// in maven.plugin's config(...). A root that does not exist adds nothing.
+source_root(_ctx: ptr, dir: string) {
+    if map.has(_ctx, "source_roots") == 0 { _e = map.put(_ctx, "source_roots", list.new()) }
+    rl, _ = map.get(_ctx, "source_roots")
+    _a = list.add(rl, string.concat(dir, ""))
+}
+
+// _with_source_roots(bm, files, source_dir, target_dir) — the javac source
+// list (newline-separated) plus every .java under each source_root().
+_with_source_roots(bm: ptr, files: string, source_dir: string, target_dir: string) {
+    if bm == null { return files }
+    if map.has(bm, "source_roots") == 0 { return files }
+    out = files
+    rl, _ = map.get(bm, "source_roots")
+    n = list.size(rl)
+    i = 0
+    while i < n {
+        d, _ = list.get_string(rl, i)
+        d = string.replace_all(string.replace_all(d, "{source_dir}", source_dir), "{target_dir}", target_dir)
+        if string.length(d) > 0 && string.substring(d, 0, 1) != "/" { d = path.join(source_dir, d) }
+        if dir.exists(d) == 1 {
+            more = string.trim(fs.find_ext(d, ".java"))
+            if string.length(more) > 0 {
+                if string.length(out) > 0 { out = string.concat(out, "\n") }
+                out = string.concat(out, more)
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
 // classpath_file(path) — contribute a PRE-RESOLVED classpath, read from a
 // file (a single line of `:`-separated jar paths, e.g. the output of
 // `mvn dependency:build-classpath -Dmdep.outputFile=...`). Appended to the
@@ -853,6 +888,7 @@ builder javac(): int {
     } else {
         argfile_content = bldr._glob_lines("${source_dir}/*.java")
     }
+    argfile_content = _with_source_roots(_builder, string.trim(argfile_content), source_dir, target_dir)
     argfile_content = string.trim(argfile_content)
     _ew_af = io.write_file(argfile, argfile_content)
     if string.length(argfile_content) == 0 {

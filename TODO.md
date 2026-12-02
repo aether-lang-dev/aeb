@@ -2318,6 +2318,17 @@ deps are missing go get them and place them in there
     `lib/maven` (Kotlin/Scala builds use Maven plugins too), split to
     `lib/mvnplugin` only if it grows. First slice: (b) on one real
     plugin (protobuf or build-helper) in an itest.
+    **(b) DONE 2026-12-02:** `maven.plugin("g:a:v", "goal") { config(k, v)
+    config_xml(raw) }` writes a jar-packaged throwaway pom (packaging pom
+    makes many mojos skip; `<build><directory>` is created first because
+    mojos expect it) and runs `mvn -B -q -f <pom> g:a:v:goal`. `{source_dir}`
+    / `{target_dir}` in values. The model-mutation half is a setter on the
+    consumer: `java.javac() { source_root(dir) }`. Fails, does not skip,
+    without mvn. `itests/maven-plugin-step.sh` (protobuf-maven-plugin + the
+    system protoc, compiled and run). Still open: an up-to-date skip (it runs
+    every build; needs declared inputs/outputs), `source_root` for the other
+    JVM compilers (kotlinc, scalac, groovyc), and rung (a) direct-tool
+    builders (`protoc` itself) where a plugin only wraps a tool.
 
 26. ~~**Move the Maven-ecosystem builders out of `lib/java`.**~~ DONE
     2026-12-02: `mvn_repo`, `jar_maven`, `pom_maven`, `jar_bundle` and their

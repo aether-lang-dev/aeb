@@ -300,6 +300,11 @@ jobs:
       # until a dep_arbitration names the pick and what it is not.
       - name: Maven nodes and dep_arbitration
         run: itests/mvn-nodes-arbitration.sh
+      # maven.plugin runs one plugin goal from a throwaway pom, no lifecycle:
+      # protobuf-maven-plugin generates Java that java.javac compiles through
+      # source_root(). SKIPs without mvn, protoc or the network.
+      - name: a Maven plugin goal as a step
+        run: itests/maven-plugin-step.sh
       # In a project with third_party/java, dep("g:a:v") is that artifact's
       # node, written on first use; a locked build refuses to write; a BOM's
       # managed versions are written into the .bom.ae as arbitrations.

@@ -535,6 +535,17 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   offline). A crate graph is all-Cargo or all-rustc, never mixed (two copies
   of a dep are two distinct crates). rules_rust (~/scm/rules_rust,
   Apache-2.0) was reference only; nothing of it was ported, so no NOTICE.
+- `lib/maven/module.ae` `maven.plugin("g:a:v", "goal") { config(k, v) }` —
+  **a Maven plugin goal as a step (2026-12-02, TODO 25 rung b).** A
+  jar-packaged throwaway pom holding only that plugin (pom packaging makes
+  many mojos skip; `<build><directory>` is created first because mojos assume
+  the lifecycle made it), then `mvn -B -q -f <pom> g:a:v:goal`. Maven does
+  the job; the DAG decides the order. What a plugin would add to the model is
+  a setter on the consumer: `java.javac() { source_root(dir) }`. It fails
+  rather than skips without mvn. No up-to-date skip yet (declared inputs and
+  outputs). `itests/maven-plugin-step.sh`. The dependency-node builders
+  (`mvn_repo`, `jar_maven`, `pom_maven`, `jar_bundle`) live here too since
+  the same day; `java.<name>` forwards.
 - `lib/webhook/module.ae` — outbound webhook trigger SDK (core, not
   language-specific). `webhook.fire() { url(...) on(...) }` invokes
   a URL when a pipeline node is reached — aeb as the producer side

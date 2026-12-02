@@ -1,0 +1,45 @@
+// Tests for lib/maven's plugin step (maven.plugin): the pure pieces that
+// write the throwaway pom and the one-goal mvn command.
+import std.spec
+import std.string
+import maven(plugin_pom_xml, plugin_cmd, _xml_escape, _plugin_dirs)
+
+main() {
+    fw = spec.init()
+
+    spec.describe(fw, "plugin_pom_xml") {
+        spec.it("holds the plugin, its configuration and the build dir") callback {
+            x = plugin_pom_xml("org.x:gen-plugin:1.2", "<a>1</a>", "/t/mvn-plugin")
+            spec.assert_true(string.contains(x, "<groupId>org.x</groupId>"), "group")
+            spec.assert_true(string.contains(x, "<artifactId>gen-plugin</artifactId>"), "artifact")
+            spec.assert_true(string.contains(x, "<version>1.2</version>"), "version")
+            spec.assert_true(string.contains(x, "<configuration><a>1</a></configuration>"), "configuration")
+            spec.assert_true(string.contains(x, "<directory>/t/mvn-plugin</directory>"), "build dir")
+        }
+        spec.it("is jar-packaged (mojos skip a pom-packaged project)") callback {
+            spec.assert_true(string.contains(plugin_pom_xml("g:a:1", "", "/t"), "<packaging>jar</packaging>"), "jar")
+        }
+        spec.it("refuses a coordinate that is not g:a:v") callback {
+            spec.assert_str_eq(plugin_pom_xml("g:a", "", "/t"), "", "two parts")
+            spec.assert_str_eq(plugin_pom_xml("g:a:1:x", "", "/t"), "", "four parts")
+        }
+    }
+
+    spec.describe(fw, "plugin_cmd") {
+        spec.it("runs one goal in batch mode against the pom") callback {
+            spec.assert_str_eq(plugin_cmd("/t/pom.xml", "g:a:1", "compile"),
+                "mvn -B -q -f '/t/pom.xml' g:a:1:compile", "cmd")
+        }
+    }
+
+    spec.describe(fw, "config values") {
+        spec.it("are XML-escaped") callback {
+            spec.assert_str_eq(_xml_escape("a<b>&\"c\""), "a&lt;b&gt;&amp;&quot;c&quot;", "escape")
+        }
+        spec.it("take {source_dir} and {target_dir}") callback {
+            spec.assert_str_eq(_plugin_dirs("{source_dir}/p:{target_dir}/g", "/s", "/t"), "/s/p:/t/g", "dirs")
+        }
+    }
+
+    return spec.run_summary(fw)
+}
