@@ -3,7 +3,7 @@
 ## Unreleased
 
 Needs Aether 0.927.0 or later (was 0.898.0): sealing build files relies on
-`seal except` fixes up to 0.927. Fetches 0.958.0 when it has to fetch one.
+`seal except` fixes up to 0.927. Fetches 0.962.0 when it has to fetch one.
 
 Two changes break build files. A package `dep()` must name its ecosystem:
 `dep("org.x:y:1.0")` is now an error; write `dep("maven:org.x:y:1.0")`. And
@@ -26,7 +26,7 @@ authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
   the toolchain's link flags and the hashes of aetherc and libaether.a are
   kept between runs, and the scheduler change above.
 - **Errors in a build file name the build file.** With an Aether that takes
-  `#line` (the release after 0.959.0), aeb's rewritten copy of each build
+  `#line` (0.962.0 or later), aeb's rewritten copy of each build
   file carries directives back to the original, so a type error or an
   undeclared `os.system` reads `--> app/.build.ae:5:16` with your own line
   under it, not a line of `target/_aeb/app__D_build_D_ae.ae`. aeb probes the

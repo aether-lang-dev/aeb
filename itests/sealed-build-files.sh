@@ -19,7 +19,7 @@
 #   7. A legacy main() node cannot declare, so it is sealed too.
 #   8. aeb explain shows what a node declares.
 #   9. A one-line node (`aeb(cap) { bldr.build() { ... } }`) is sealed too.
-#  10. When the toolchain takes `#line` (aether after 0.959.0), the error in
+#  10. When the toolchain takes `#line` (aether 0.962.0 or later), the error in
 #      case 1 names the user's file and line, app/.build.ae:5, not a line of
 #      the generated copy under target/_aeb/. SKIPs on an older toolchain.
 #

@@ -132,7 +132,7 @@ legacy `if b == 0` guard) carries a ` //@aeb:ins` or ` //@aeb:cont` mark; its
 last step turns the marks into `#line N "app/.build.ae"` directives (aether
 docs/line-directive.md), or strips them when aeb-link did not pass a name.
 aeb-link passes one when `_aetherc_takes_line` finds the compiler accepts the
-directive (aether after 0.959.0; older ones say E0100). A new insertion in
+directive (aether 0.962.0 or later; older ones say E0100). A new insertion in
 transform-ae must carry a mark, or every error below it is off by one.
 servirtium-vcr (98 of 169) and
 libphonenumber-ae (41 of 60) use os/io/fs directly and need declarations.
