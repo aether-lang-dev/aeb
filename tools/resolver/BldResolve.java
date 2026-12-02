@@ -403,7 +403,7 @@ public class BldResolve {
                         continue;
                     }
                     sha = sha256(jar.toPath());
-                    // Where java.jar_maven looks first, so the build that
+                    // Where maven.jar_maven looks first, so the build that
                     // follows fetches nothing.
                     Path stored = jarStore.resolve(sha + ".jar");
                     if (!Files.exists(stored)) {
@@ -416,7 +416,7 @@ public class BldResolve {
                 n.append("// ").append(coord).append(", as its pom declares it.\n");
                 n.append("// Written by `aeb mvn add`; run that again rather than edit this.\n");
                 n.append("import bldr\n");
-                n.append("import java\n");
+                n.append("import maven\n");
                 StringBuilder block = new StringBuilder();
                 if (!pomOnly && !repoUrls.isEmpty()) {
                     block.append("            central()\n");
@@ -472,8 +472,8 @@ public class BldResolve {
                 }
                 n.append("aeb(cap) {\n    bldr.build() {\n").append(depLines);
                 String call = pomOnly
-                        ? "java.pom_maven(\"" + coord + "\")"
-                        : "java.jar_maven(\"" + coord + "\", \"" + sha + "\")";
+                        ? "maven.pom_maven(\"" + coord + "\")"
+                        : "maven.jar_maven(\"" + coord + "\", \"" + sha + "\")";
                 if (block.length() > 0) {
                     n.append("        ").append(call).append(" {\n").append(block).append("        }\n");
                 } else {
@@ -518,12 +518,12 @@ public class BldResolve {
             }
             String body = "// The default for " + ga + " wherever a classpath would hold more than one\n"
                     + "// version of it and no node closer to the leaf says otherwise.\n"
-                    + "import bldr\nimport java\n"
+                    + "import bldr\nimport maven\n"
                     + "aeb(cap) {\n    bldr.build() {\n"
                     + "        dep_arbitration(\"" + ga + "\", \"" + v + "\", and_not(\""
                     + String.join(", ", others) + "\"))\n"
                     + "        dep(\"" + nodeDir(into, chosen) + "/.jar.ae\")\n"
-                    + "        java.jar_bundle()\n    }\n}\n";
+                    + "        maven.jar_bundle()\n    }\n}\n";
             try {
                 Path f = Paths.get(artifactDir(into, chosen), ".jar.ae");
                 writeIfChanged(f, body);

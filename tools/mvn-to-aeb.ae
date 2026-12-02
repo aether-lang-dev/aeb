@@ -91,7 +91,7 @@ main() {
             if string.array_size(kv) == 2 {
                 coord = string.array_get(kv, 0)
                 sha = string.array_get(kv, 1)
-                lines = string.concat(lines, "        pinned(\"${coord}\", \"${sha}\")\n")
+                lines = string.concat(lines, "            pinned(\"${coord}\", \"${sha}\")\n")
                 count = count + 1
             }
             string.array_free(kv)
@@ -108,13 +108,14 @@ main() {
     body = string.concat(body, "// (Central by default), verifying the sha256 fail-closed before use. Add\n")
     body = string.concat(body, "// repo(\"https://your-mirror/maven\") lines for an internal proxy.\n")
     body = string.concat(body, "import bldr\n")
-    body = string.concat(body, "import java\n")
+    body = string.concat(body, "import maven\n")
     body = string.concat(body, "\n")
     body = string.concat(body, "aeb(cap) {\n")
-    body = string.concat(body, "    b = bldr.start()\n")
-    body = string.concat(body, "    java.mvn_repo(b) {\n")
-    body = string.concat(body, "        central()\n")
+    body = string.concat(body, "    bldr.build() {\n")
+    body = string.concat(body, "        maven.mvn_repo() {\n")
+    body = string.concat(body, "            central()\n")
     body = string.concat(body, lines)
+    body = string.concat(body, "        }\n")
     body = string.concat(body, "    }\n")
     body = string.concat(body, "}\n")
 

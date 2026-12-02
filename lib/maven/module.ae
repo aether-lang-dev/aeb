@@ -14,6 +14,7 @@
 // against $AEB_CACHE_DIR (default ~/.cache/aeb, XDG). See lib/cache.
 import bldr
 import cache
+import mvngraph
 import std.string
 import std.io
 import std.os
@@ -445,6 +446,364 @@ classpath(ctx: ptr) {
     // Write merged classpath so downstream modules see transitive deps
     bldr._write_artifact(ctx, "maven_classpath", own_cp)
     return own_cp
+}
+
+// ---- Maven-ecosystem nodes (moved from lib/java, 2026-12-02) ----
+//
+// mvn_repo, jar_maven, pom_maven and jar_bundle serve every JVM language, so
+// they live here; lib/java keeps its old names as forwarders to the same
+// _<name>_node functions below. Each builder is a one-line call into its
+// _<name>_node(ctx, builder_map, ...) for exactly that reason.
+
+// _accumulate_classpath_jar(ctx, abs_jar) — append one absolute jar path to
+// the per-build classpath list and rewrite the whole newline-separated
+// jvm_classpath_deps_including_transitive artifact. Shared by jar_vendored
+// (committed jar) and jar_pinned (coord + sha256). The map is per-build, so
+// a fresh build resets the list (no stale cross-run accumulation).
+_accumulate_classpath_jar(ctx: ptr, abs_jar: string) {
+    if map.has(ctx, "_vendored_jars") == 0 {
+        _e0 = map.put(ctx, "_vendored_jars", list.new())
+    }
+    vj, _ = map.get(ctx, "_vendored_jars")
+    _a = list.add(vj, abs_jar)
+    content = ""
+    n = list.size(vj)
+    k = 0
+    while k < n {
+        jp, _ = list.get_string(vj, k)
+        if k == 0 { content = jp } else { content = string.concat(string.concat(content, "\n"), jp) }
+        k = k + 1
+    }
+    bldr._write_artifact(ctx, "jvm_classpath_deps_including_transitive", content)
+}
+
+// --- mvn_repo: a pinned dependency closure scoped by resolution repos ---
+//
+//   maven.mvn_repo() {
+//       central()                          // Maven Central (shorthand)
+//       repo("https://nexus.corp/maven")   // 0+ more, tried in order
+//       pinned("g:a:v", "<sha256>")        // the locked closure
+//       pinned(...)
+//   }
+//
+// Each pinned coordinate resolves from the content-addressed cache, then
+// ~/.m2, then each declared repo in order — verified against its sha256
+// (fail-closed). Because the hash is the trust boundary, the repo list is a
+// pure reachability concern: list any mirror/proxy. Inside the
+// `maven.mvn_repo() { ... }` block, central/repo/pinned resolve against maven
+// with only `import maven`.
+
+central(_ctx: ptr) {
+    _append_repo(_ctx, "https://repo1.maven.org/maven2")
+}
+repo(_ctx: ptr, url: string) {
+    _append_repo(_ctx, url)
+}
+_append_repo(ctx: ptr, url: string) {
+    if map.has(ctx, "mvn_repos") == 0 { _e = map.put(ctx, "mvn_repos", list.new()) }
+    rl, _ = map.get(ctx, "mvn_repos")
+    _a = list.add(rl, string.concat(url, ""))
+}
+pinned(_ctx: ptr, coord: string, sha: string) {
+    _add_pinned(_ctx, coord, sha)
+}
+_add_pinned(ctx: ptr, coord: string, sha: string) {
+    if map.has(ctx, "mvn_pinned") == 0 { _e = map.put(ctx, "mvn_pinned", list.new()) }
+    pl, _ = map.get(ctx, "mvn_pinned")
+    entry = string.concat(string.concat(coord, "|"), sha)
+    _a = list.add(pl, entry)
+}
+
+builder mvn_repo(): int {
+    return _mvn_repo_node(builder_context(), _builder)
+}
+_mvn_repo_node(ctx: ptr, bm: ptr) {
+    if ctx == 0 { return 0 }
+    target_dir = bldr._get(ctx, "target_dir")
+    mod_dir = bldr._get(ctx, "module_dir")
+    bldr._mkdirs(target_dir)
+    if bm == null {
+        println("${mod_dir}: mvn_repo: empty block — declare pinned(...) deps")
+        return 0
+    }
+
+    // Join declared repos (newline-separated); _resolve defaults to Central.
+    repos_nl = ""
+    if map.has(bm, "mvn_repos") == 1 {
+        rl, _ = map.get(bm, "mvn_repos")
+        nr = list.size(rl)
+        j = 0
+        while j < nr {
+            u, _ = list.get_string(rl, j)
+            if j == 0 { repos_nl = u } else { repos_nl = string.concat(string.concat(repos_nl, "\n"), u) }
+            j = j + 1
+        }
+    }
+
+    if map.has(bm, "mvn_pinned") == 0 {
+        println("${mod_dir}: mvn_repo: no pinned(...) deps")
+        return 0
+    }
+    deps, _ = map.get(bm, "mvn_pinned")
+    nd = list.size(deps)
+    i = 0
+    while i < nd {
+        entry, _ = list.get(deps, i)
+        kv = string.split(entry, "|")
+        if string.array_size(kv) == 2 {
+            coord = string.concat(string.array_get(kv, 0), "")
+            sha = string.concat(string.array_get(kv, 1), "")
+            string.array_free(kv)
+            jar = _resolve_pinned_jar(coord, sha, repos_nl)
+            if string.length(jar) == 0 {
+                println("${mod_dir}: mvn_repo: ${coord} unresolved (sha256 mismatch, or unreachable in all repos)")
+                bldr.fail(ctx, "mvn_repo: ${coord} unresolved")
+                return 1
+            }
+            _accumulate_classpath_jar(ctx, jar)
+            println("${mod_dir}: pinned ${coord}")
+        } else {
+            string.array_free(kv)
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+// _resolve_pinned_jar(coord, sha256) — return an absolute path to the jar for
+// `g:a:v` whose content sha256 == the pin, or "" on failure. Content-addressed
+// cache first (the filename IS the verification), then ~/.m2, then a Maven
+// Central fetch — each candidate hashed and checked before it's trusted.
+// _dots_to_slashes(s) — pure: "a.b.c" -> "a/b/c" (Maven group → path). No shell.
+_dots_to_slashes(s: string) {
+    out = ""
+    n = string.length(s)
+    i = 0
+    while i < n {
+        ch = string.substring(s, i, i + 1)
+        if string.equals(ch, ".") == 1 { out = string.concat(out, "/") } else { out = string.concat(out, ch) }
+        i = i + 1
+    }
+    return out
+}
+
+// _pinned_relpath("g:a:v") — pure: the Maven-layout relative path
+// "<group/with/slashes>/<a>/<v>/<a>-<v>.jar", valid under any repo root
+// (~/.m2/repository or a remote base URL). "" if not a g:a:v coordinate.
+// Tested in tests/test_jar_pinned.ae.
+_pinned_relpath(coord: string) {
+    parts = string.split(coord, ":")
+    if string.array_size(parts) < 3 { string.array_free(parts); return "" }
+    g = string.concat(string.array_get(parts, 0), "")
+    a = string.concat(string.array_get(parts, 1), "")
+    v = string.concat(string.array_get(parts, 2), "")
+    // A fourth part is a classifier: <a>-<v>-<classifier>.jar.
+    c = ""
+    if string.array_size(parts) >= 4 { c = string.concat("-", string.array_get(parts, 3)) }
+    string.array_free(parts)
+    gp = _dots_to_slashes(g)
+    return "${gp}/${a}/${v}/${a}-${v}${c}.jar"
+}
+
+_resolve_pinned_jar(coord: string, sha256: string, repos_nl: string) {
+    home = os.getenv("HOME")
+    cache_dir = "${home}/.cache/aeb/jars"
+    cached = "${cache_dir}/${sha256}.jar"
+    if file.exists(cached) == 1 { return cached }
+    _mk = bldr._sh("mkdir -p '${cache_dir}'")
+
+    relpath = _pinned_relpath(coord)
+    if string.length(relpath) == 0 { return "" }
+
+    tmp = "${cache_dir}/.tmp-${sha256}.jar"
+    _rm = fs.remove_tree(tmp)
+
+    m2 = "${home}/.m2/repository/${relpath}"
+    got = 0
+    if file.exists(m2) == 1 {
+        _cp = bldr._sh("cp '${m2}' '${tmp}'")
+        got = 1
+    }
+    if got == 0 {
+        // Try each declared repo in order (Maven Central by default). The
+        // sha256 below verifies whatever any repo serves, so the repo list is
+        // a pure reachability concern — list mirrors/proxies freely.
+        repos = repos_nl
+        if string.length(repos) == 0 { repos = "https://repo1.maven.org/maven2" }
+        rparts = string.split(repos, "\n")
+        nr = string.array_size(rparts)
+        ri = 0
+        while ri < nr {
+            base = string.array_get(rparts, ri)
+            if string.length(base) > 0 {
+                url = "${base}/${relpath}"
+                rc = bldr._sh("curl -fsSL '${url}' -o '${tmp}' 2>/dev/null")
+                if rc == 0 { got = 1 ri = nr }
+            }
+            ri = ri + 1
+        }
+        string.array_free(rparts)
+    }
+    if got == 0 { return "" }
+
+    actual, _es = cryptography.sha256_file(tmp)
+    if string.equals(actual, sha256) == 0 {
+        _rm2 = fs.remove_tree(tmp)
+        return ""
+    }
+    _mv = bldr._sh("mv '${tmp}' '${cached}'")
+    return cached
+}
+
+// ---- Generated Maven nodes: one artifact, one node, one hash ----
+//
+//   third_party/java/<group dirs>/<artifact>/<version>/.jar.ae   (aeb --mvn-add writes these)
+//
+//       dep("third_party/java/com/example/d/1.2/.jar.ae")     one per dependency
+//       maven.jar_maven("com.example:b:1.0", "<sha256>") {     the pom declares,
+//           excluding("com.example:d", "com.example:e")        AT THE VERSION IT
+//       }                                                      DECLARES
+//
+// The node's jar is fetched like jar_pinned's (cache, ~/.m2, then the repos)
+// and checked against the sha256. What it hands up is a record: itself and
+// everything its deps recorded, as the poms have it, diamonds included. The
+// first node a person wrote settles that into a classpath with one version
+// of each artifact, or fails until a dep_arbitration says which
+// (lib/mvngraph). Nothing here resolves a pom at build time; the poms were
+// read once, by the generator, and what they said is these files.
+
+// excluding("<group:artifact of a dependency>", "<group:artifact left out>")
+// — the pom's <exclusions> on that dependency. Either half of the second
+// argument may be "*".
+excluding(_ctx: ptr, edge_ga: string, excluded_ga: string) {
+    _add_excluding(_ctx, edge_ga, excluded_ga)
+}
+_add_excluding(ctx: ptr, edge_ga: string, excluded_ga: string) {
+    if map.has(ctx, "mvn_excluding") == 0 { _e = map.put(ctx, "mvn_excluding", list.new()) }
+    el, _ = map.get(ctx, "mvn_excluding")
+    _a = list.add(el, string.concat(string.concat(edge_ga, ">"), excluded_ga))
+}
+
+// _maven_node_record(ctx, coord, sha256, jar, edges) — the record of a node
+// that IS one artifact: its deps' art lines, its own art line naming their
+// roots as what its pom asks for, and itself as the only root.
+_maven_node_record(ctx: ptr, coord: string, sha256: string, jar: string, edges: string) {
+    below = bldr._maven_dep_record(ctx)
+    wants = string.replace_all(mvngraph.roots_of(below), "\n", ";")
+    line = string.concat(string.concat("art ", coord), "|")
+    line = string.concat(string.concat(line, sha256), "|")
+    line = string.concat(string.concat(line, jar), "|")
+    line = string.concat(string.concat(line, bldr._label_dir(bldr._get(ctx, "module_dir"))), "|")
+    line = string.concat(string.concat(line, wants), "|")
+    line = string.concat(line, edges)
+    text = string.concat(string.concat("root ", coord), "\n")
+    text = string.concat(text, line)
+    arts = mvngraph.arts_only(below)
+    if string.length(arts) > 0 { text = string.concat(string.concat(text, "\n"), arts) }
+    return text
+}
+
+_maven_edges(builder_map: ptr) {
+    edges = ""
+    if builder_map == null { return edges }
+    if map.has(builder_map, "mvn_excluding") == 0 { return edges }
+    el, _ = map.get(builder_map, "mvn_excluding")
+    n = list.size(el)
+    i = 0
+    while i < n {
+        e, _ = list.get_string(el, i)
+        if string.length(edges) > 0 { edges = string.concat(edges, ";") }
+        edges = string.concat(edges, e)
+        i = i + 1
+    }
+    return edges
+}
+
+_maven_repos_nl(builder_map: ptr) {
+    repos_nl = ""
+    if builder_map == null { return repos_nl }
+    if map.has(builder_map, "mvn_repos") == 0 { return repos_nl }
+    rl, _ = map.get(builder_map, "mvn_repos")
+    nr = list.size(rl)
+    j = 0
+    while j < nr {
+        u, _ = list.get_string(rl, j)
+        if j == 0 { repos_nl = u } else { repos_nl = string.concat(string.concat(repos_nl, "\n"), u) }
+        j = j + 1
+    }
+    return repos_nl
+}
+
+// _maven_publish(ctx, text) — settle the record and write the node's
+// classpath from it. 1 on failure (an unsettled diamond; already reported).
+_maven_publish(ctx: ptr, text: string) {
+    settled, ok = bldr._maven_settle(ctx, text)
+    if ok == 0 { return 1 }
+    bldr._write_artifact(ctx, "jvm_classpath_deps_including_transitive", mvngraph.jars_of(settled))
+    return 0
+}
+
+// _maven_record_only(ctx, text) — write a generated node's record as it is,
+// with nothing settled. A generated node is what a pom says, and a pom's own
+// closure can hold a diamond (kotlinx-coroutines asks for annotations 23,
+// its kotlin-stdlib for 13). That is not this node's to decide and there is
+// nobody here to decide it: the record goes up with both, and the first node
+// a person wrote, which can carry a dep_arbitration, settles it.
+_maven_record_only(ctx: ptr, text: string) {
+    bldr._write_artifact(ctx, "maven_coords", text)
+    bldr._write_artifact(ctx, "maven_arbitrations", "")
+    bldr._write_artifact(ctx, "jvm_classpath_deps_including_transitive", mvngraph.jars_of(text))
+    return 0
+}
+
+// jar_maven("g:a:v", "<sha256>") — this node is that artifact. See above.
+// Setters in the block: excluding(...), and repo(...)/central() when the jar
+// is not on Maven Central.
+builder jar_maven(coord: string, sha256: string): int {
+    return _jar_maven_node(builder_context(), _builder, coord, sha256)
+}
+_jar_maven_node(ctx: ptr, bm: ptr, coord: string, sha256: string) {
+    if ctx == 0 { return 0 }
+    mod_dir = bldr._get(ctx, "module_dir")
+    bldr._mkdirs(bldr._get(ctx, "target_dir"))
+    jar = _resolve_pinned_jar(coord, sha256, _maven_repos_nl(bm))
+    if string.length(jar) == 0 {
+        println("${mod_dir}: jar_maven: ${coord} unresolved (sha256 mismatch, or not in ~/.m2 and not fetched from any repo)")
+        bldr.fail(ctx, "jar_maven: ${coord} unresolved")
+        return 1
+    }
+    return _maven_record_only(ctx, _maven_node_record(ctx, coord, sha256, jar, _maven_edges(bm)))
+}
+
+// pom_maven("g:a:v") — an artifact with no jar of its own (packaging pom):
+// it stands for its dependencies.
+builder pom_maven(coord: string): int {
+    return _pom_maven_node(builder_context(), _builder, coord)
+}
+_pom_maven_node(ctx: ptr, bm: ptr, coord: string) {
+    if ctx == 0 { return 0 }
+    bldr._mkdirs(bldr._get(ctx, "target_dir"))
+    return _maven_record_only(ctx, _maven_node_record(ctx, coord, "", "", _maven_edges(bm)))
+}
+
+// jar_bundle() — this node is its deps' jars and nothing of its own: a name
+// for a set (junit with hamcrest), or the default beside an artifact's
+// version directories, which deps on the picked version and carries the
+// dep_arbitration.
+builder jar_bundle(): int {
+    return _jar_bundle_node(builder_context(), _builder)
+}
+_jar_bundle_node(ctx: ptr, bm: ptr) {
+    if ctx == 0 { return 0 }
+    mod_dir = bldr._get(ctx, "module_dir")
+    bldr._mkdirs(bldr._get(ctx, "target_dir"))
+    text = bldr._maven_dep_record(ctx)
+    if string.length(text) == 0 {
+        println("${mod_dir}: jar_bundle: none of this node's deps is a Maven artifact node")
+        bldr.fail(ctx, "jar_bundle: nothing to bundle")
+        return 1
+    }
+    return _maven_publish(ctx, text)
 }
 
 // maven.test(b) / maven.install(b) — drive an existing Maven project

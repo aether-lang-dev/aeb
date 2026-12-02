@@ -18,11 +18,11 @@ third_party/java/<group dirs>/<artifact>/<version>/.jar.ae
 // org.hibernate.common:hibernate-commons-annotations:5.1.2.Final, as its pom declares it.
 // Written by `aeb mvn add`; run that again rather than edit this.
 import bldr
-import java
+import maven
 aeb(cap) {
     bldr.build() {
         dep("third_party/java/org/jboss/logging/jboss-logging/3.3.2.Final/.jar.ae")
-        java.jar_maven("org.hibernate.common:hibernate-commons-annotations:5.1.2.Final", "<sha256>")
+        maven.jar_maven("org.hibernate.common:hibernate-commons-annotations:5.1.2.Final", "<sha256>")
     }
 }
 ```
@@ -198,8 +198,9 @@ aeb says so (`note: lib has x:d 1.0 on its own classpath; here it runs with
   that disagree.
 
 The rules are in `lib/mvngraph` (pure, `tests/test_mvngraph.ae`); the
-reading and reporting in `lib/bldr`; the builders (`java.jar_maven`,
-`java.pom_maven`, `java.jar_bundle`) in `lib/java`; the coordinate-to-node
+reading and reporting in `lib/bldr`; the builders (`maven.jar_maven`,
+`maven.pom_maven`, `maven.jar_bundle`) in `lib/maven` (in `lib/java` until
+2026-12-02; the `java.` names still work and say they moved); the coordinate-to-node
 pass in `tools/aebmvn`; the generator in `tools/resolver` (`--output nodes`,
 `--output managed`). `itests/mvn-nodes-arbitration.sh` and
 `itests/mvn-first-use.sh` run the whole of it against a diamond and a BOM.

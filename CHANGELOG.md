@@ -12,6 +12,19 @@ authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
 
 ### Changed
 
+- **The Maven dependency builders are `maven.<name>`.** `mvn_repo`,
+  `jar_maven`, `pom_maven` and `jar_bundle` (with their setters `central`,
+  `repo`, `pinned`, `excluding`) serve every JVM language, so they moved from
+  `lib/java` to `lib/maven`. The `java.` spellings still work and print that
+  they moved; `aeb mvn add` writes `import maven` / `maven.jar_maven(...)`.
+  `java.mvn_project` stays in `lib/java`.
+- **One `import` per SDK.** A bare setter inside `bash.test() { ... }`
+  resolves against `bash` with only `import bash`; the second, selective
+  `import bash (script, jobs)` line is unneeded on every Aether aeb runs on,
+  and is gone from aeb's own build files and from what its generators write.
+  It still works where you have it. A selective import remains necessary
+  when the bare name belongs to a different module than its block
+  (`load_bom_file` inside `bldr.build()`).
 - **The native scheduler is the default on Linux and macOS.** aeb spawns
   ready nodes itself instead of generating a Makefile for `make -jN`;
   `AEB_SCHED=make` asks for make, which Windows keeps for now. Same

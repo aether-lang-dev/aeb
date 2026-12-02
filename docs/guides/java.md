@@ -100,7 +100,7 @@ Four ways in, from least to most machinery:
 1. **`java.jar_vendored("libs/x.jar")`**: a jar committed to the repo.
 2. **`java.jar_pinned("g:a:v", "<sha256>")`**: a coordinate and its hash,
    with no jar committed. Resolved from aeb's content-addressed cache, then
-   `~/.m2`, then Central, and refused on a hash mismatch. `java.mvn_repo() {
+   `~/.m2`, then Central, and refused on a hash mismatch. `maven.mvn_repo() {
    central() repo(...) pinned(...) }` is the same for a whole closure, with
    the repositories to try listed.
 3. **`dep("maven:g:a[:v]")`** with `load_bom_file("x.bom.ae")`: the transitive

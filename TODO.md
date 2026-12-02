@@ -2319,11 +2319,14 @@ deps are missing go get them and place them in there
     `lib/mvnplugin` only if it grows. First slice: (b) on one real
     plugin (protobuf or build-helper) in an itest.
 
-26. **Move the Maven-ecosystem builders out of `lib/java`.**
-    `mvn_project`, `mvn_repo`, `jar_maven`, `pom_maven`, `jar_bundle`
-    serve every JVM language but live in `lib/java` because Java was
-    first. Move to `lib/maven` with a deprecation period (the old names
-    forward), ideally alongside 25.
+26. ~~**Move the Maven-ecosystem builders out of `lib/java`.**~~ DONE
+    2026-12-02: `mvn_repo`, `jar_maven`, `pom_maven`, `jar_bundle` and their
+    setters (`central`, `repo`, `pinned`, `excluding`) are `maven.<name>`;
+    the `java.` names forward to the same `_<name>_node` code and print that
+    they moved. `aeb mvn add` and `mvn-to-aeb` write `maven.`; the 194
+    committed generated nodes were swept. `mvn_project` stayed in `lib/java`:
+    it compiles Java through Maven and reads java's `release()`.
+    Next: drop the forwarders once downstream repos have moved.
 
 27. **Back to a released bld.** When a bld release containing
     rife2/bld#99 is on Maven Central, `tools/resolver/.build.ae` goes

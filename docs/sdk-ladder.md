@@ -380,24 +380,24 @@ Grammar: janet.run, janet.test, janet.deps, janet.install, janet.jpm_build, jane
 
 ### java
 
-Grammar: java.javac, java.javac_test, java.junit, java.junit5, java.java_main, java.package_jar, java.shade (setter inside a builder block, uses jar cfM), java.thin_jar, java.jar_vendored, java.jar_pinned, java.mvn_repo, java.jar_registry_finalize, java.mvn_project, java.consumer_example; setters incl. release, select_jdk, processor, processor_path, source_layout, classpath_file
+Grammar: java.javac, java.javac_test, java.junit, java.junit5, java.java_main, java.package_jar, java.shade (setter inside a builder block, uses jar cfM), java.thin_jar, java.jar_vendored, java.jar_pinned, java.jar_registry_finalize, java.mvn_project, java.consumer_example; setters incl. release, select_jdk, processor, processor_path, source_layout, classpath_file
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | java | compile | aeb | lib/java/module.ae:245 | `javac_bin = "javac"` | java.javac |
-| java | compile | aeb | lib/java/module.ae:1587 | `javac_cmd(` | java.javac_test |
-| java | compile | delegated | lib/java/module.ae:859 | `"compile"` | java.mvn_project |
+| java | compile | aeb | lib/java/module.ae:1294 | `javac_cmd(` | java.javac_test |
+| java | compile | delegated | lib/java/module.ae:566 | `"compile"` | java.mvn_project |
 | java | test | aeb | lib/java/module.ae:396 | `org.junit.runner.JUnitCore` | java.junit |
-| java | test | aeb | lib/java/module.ae:1881 | `org.junit.platform.console.ConsoleLauncher` | java.junit5 |
-| java | test | aeb | lib/java/module.ae:2023 | `-ea` | java.java_main |
-| java | test | delegated | lib/java/module.ae:872 | `"test"` | java.mvn_project |
-| java | resolve | aeb | lib/java/module.ae:1118 | `maven.classpath(ctx)` | java.javac |
-| java | resolve | aeb | lib/java/module.ae:633 | `cryptography.sha256_file` | java.jar_pinned |
-| java | package | aeb | lib/java/module.ae:1500 | `jar --create` | java.package_jar |
-| java | package | aeb | lib/java/module.ae:2119 | `jar cfM` | java.shade |
-| java | package | aeb | lib/java/module.ae:2218 | `jar cfM` | java.thin_jar |
-| java | incremental | module-only | lib/java/module.ae:1219 | `cache.available()` | java.javac |
-| java | cache | yes | lib/java/module.ae:1229 | `cache.get(` | java.javac |
+| java | test | aeb | lib/java/module.ae:1588 | `org.junit.platform.console.ConsoleLauncher` | java.junit5 |
+| java | test | aeb | lib/java/module.ae:1730 | `-ea` | java.java_main |
+| java | test | delegated | lib/java/module.ae:579 | `"test"` | java.mvn_project |
+| java | resolve | aeb | lib/java/module.ae:1241 | `maven.classpath(ctx)` | java.javac |
+| java | resolve | aeb | lib/maven/module.ae:649 | `cryptography.sha256_file` | java.jar_pinned (maven._resolve_pinned_jar) |
+| java | package | aeb | lib/java/module.ae:1207 | `jar --create` | java.package_jar |
+| java | package | aeb | lib/java/module.ae:2039 | `jar cfM` | java.shade |
+| java | package | aeb | lib/java/module.ae:2039 | `jar cfM` | java.thin_jar |
+| java | incremental | module-only | lib/java/module.ae:1300 | `cache.available()` | java.javac |
+| java | cache | yes | lib/java/module.ae:1307 | `cache.get(` | java.javac |
 
 ### javascript
 
@@ -462,15 +462,15 @@ Grammar: lua.c_extension, lua.conformance, lua.test, lua.consumer_example
 
 ### maven
 
-Grammar: maven.test, maven.install (project forms: drive an existing pom.xml); library functions (not builders): maven.resolve(ctx), maven.classpath(ctx), maven.load_bom_file, maven.pom_xml, maven.mvn_lifecycle_cmd; maven_dep/maven_bom/maven_repo are bldr-level verbs feeding it
+Grammar: maven.test, maven.install (project forms: drive an existing pom.xml); maven.mvn_repo, maven.jar_maven, maven.pom_maven, maven.jar_bundle (dependency nodes; moved from lib/java 2026-12-02, the java. names forward); library functions (not builders): maven.resolve(ctx), maven.classpath(ctx), maven.load_bom_file, maven.pom_xml, maven.mvn_lifecycle_cmd; maven_dep/maven_bom/maven_repo are bldr-level verbs feeding it
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| maven | resolve | aeb | lib/maven/module.ae:64 | `java -jar ${resolver_jar}` | maven.resolve |
-| maven | test | delegated | lib/maven/module.ae:461 | `mvn -q test` | maven.test |
-| maven | package | delegated | lib/maven/module.ae:468 | `mvn -q -DskipTests install` | maven.install |
-| maven | incremental | delegated | lib/maven/module.ae:461 | `mvn -q` | maven.install |
-| maven | cache | yes | lib/maven/module.ae:333 | `cache.available()` | maven.resolve |
+| maven | resolve | aeb | lib/maven/module.ae:65 | `java -jar ${resolver_jar}` | maven.resolve |
+| maven | test | delegated | lib/maven/module.ae:820 | `mvn -q test` | maven.test |
+| maven | package | delegated | lib/maven/module.ae:827 | `mvn -q -DskipTests install` | maven.install |
+| maven | incremental | delegated | lib/maven/module.ae:198 | `mvn -q` | maven.install |
+| maven | cache | yes | lib/maven/module.ae:334 | `cache.available()` | maven.resolve |
 
 ### moonbit
 

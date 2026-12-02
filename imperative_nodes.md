@@ -28,7 +28,7 @@ Sobering but honest:
 Declarative SDK-builder calls, by contrast: `bldr.build()` ×112 (the wrapper),
 then a long tail of ONE each — `rust.cargo_test_existing`, `ruby.rspec`,
 `python.test`, `php.test`, `scala.scalac`, `zig.test_existing`, a few
-`java.mvn_repo`/`dotnet.build_project`. **servirtium is mostly imperative**: the
+`maven.mvn_repo`/`dotnet.build_project`. **servirtium is mostly imperative**: the
 declarative builders are the minority; most nodes are hand-rolled `os.system`
 orchestration that merely *lives inside* `bldr.build() { }` for the ctx.
 

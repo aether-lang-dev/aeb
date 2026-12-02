@@ -177,7 +177,7 @@ n=$(find "$PROJ/third_party/java" -name .jar.ae 2>/dev/null | wc -l | tr -d ' ')
 if [ "$rc" -eq 0 ] && [ "$n" = 5 ]; then pass "five nodes written"; else
     fail "expected five nodes, exit 0 (rc=$rc, nodes=$n)"; tail -5 "$TMP/add.err" | sed 's/^/        /'; fi
 want_sha="$(sha256_of "$REPO/x/d/1.2/d-1.2.jar")"
-if grep -q "java.jar_maven(\"x:d:1.2\", \"$want_sha\")" "$PROJ/third_party/java/x/d/1.2/.jar.ae" 2>/dev/null; then
+if grep -q "maven.jar_maven(\"x:d:1.2\", \"$want_sha\")" "$PROJ/third_party/java/x/d/1.2/.jar.ae" 2>/dev/null; then
     pass "a node carries its jar's sha256"
 else
     fail "x:d:1.2's node does not carry sha256 $want_sha"
@@ -265,6 +265,13 @@ NODE
 app_node "" '        dep("lib/.jar.ae")'
 build_app "$TMP/b6.log"
 ran_with "$TMP/b6.log" "D=1.2 E=present" "the app above it writes nothing and runs with the library's pick"
+# lib/.jar.ae says java.jar_bundle, the name from before the Maven builders
+# moved to lib/maven: it still works, and says where it went.
+if grep -rq "java.jar_bundle is maven.jar_bundle now" "$TMP/b6.log" "$PROJ/target/.aeb/logs" 2>/dev/null; then
+    pass "java.jar_bundle forwards, naming maven.jar_bundle"
+else
+    fail "java.jar_bundle did not say it moved"
+fi
 
 echo
 echo "7: the default beside the artifact"
