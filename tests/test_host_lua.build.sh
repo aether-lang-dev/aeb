@@ -56,6 +56,17 @@ do
 done
 [ -z "$AGL" ] && emit_skip "no aether-guest-languages checkout (set AEB_GUEST_LANGUAGES)"
 
+# The checkout's bridges are written against the runtime C API of the Aether
+# it pins (ci/versions.env AE_PIN); an older toolchain's headers can lack it
+# (0.962.0 changed aether_shared_map_*_by_token). Skip, naming both, rather
+# than fail on someone else's version skew.
+AGL_PIN="$(sed -n 's/^AE_PIN=//p' "$AGL/ci/versions.env" 2>/dev/null | sed -n 1p)"
+AE_VER="$("$AETHER" --version 2>/dev/null | sed -n 's/^ae \([0-9][0-9.]*\).*/\1/p' | sed -n 1p)"
+if [ -n "$AGL_PIN" ] && [ -n "$AE_VER" ] \
+   && [ "$(printf '%s\n%s\n' "$AGL_PIN" "$AE_VER" | sort -V | sed -n 1p)" != "$AGL_PIN" ]; then
+    emit_skip "ae $AE_VER is older than the $AGL_PIN that $AGL pins"
+fi
+
 # Build from an empty directory: run from aeb's root, `ae build` also
 # searches ./lib, where aeb's own build-tool SDK lib/lua (`lua.script()`
 # and friends) would win the `import lua` over the guest-languages module.
