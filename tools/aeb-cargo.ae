@@ -1,0 +1,574 @@
+// aeb-cargo — `aeb cargo add <crate>[@<version req>][+<feature>]...`
+//
+// Writes one build file per crate unit of the crates' closure, under
+// third_party/rust (or --into <dir>), each a rust.rustc() over the crate's
+// .crate pinned by its sha256, with a dep() on each crate it is built on:
+//
+//     third_party/rust/<name>/<version>/.crate.ae        the target unit
+//     third_party/rust/<name>/<version>/host/.crate.ae   the host unit (a
+//         proc-macro, a build script's dependency, and what those use)
+//
+// Cargo is the RESOLVER here and nothing else: `cargo metadata` picks the
+// versions and features of the closure once, now. A build then reads only
+// these files; it runs no Cargo and trusts no .crate whose hash is not in
+// one of them (lib/rust, Tier 2).
+//
+// What was asked for is kept in <into>/roots.txt (name, version req,
+// features; one line each), and the resolution in <into>/_resolve/: a
+// Cargo.toml written from roots.txt and the Cargo.lock Cargo keeps beside
+// it. Both are committed; running `aeb cargo add` again re-resolves the
+// union, with the lock holding what it can.
+//
+// Only crates.io packages are taken: a path or git package in the closure
+// is refused, naming it. Run it from the project root: the dep() paths it
+// writes are relative to where it runs.
+//
+// Usage (via the trampoline):
+//   aeb cargo add [--into <dir>] <name>[@<req>][+<feature>]...
+//   aeb cargo add serde@1+derive itoa
+// Exit: 0 written; 1 could not resolve (Cargo's message shown) or refused;
+//       2 usage.
+
+import std.string
+import std.io
+import std.os
+import std.file
+import std.fs
+import std.list
+import std.map
+import std.path
+import std.json
+
+extern aether_args_count() -> int
+extern aether_args_get(i: int) -> string
+
+_usage() {
+    println("usage: aeb cargo add [--into <dir>] <name>[@<version req>][+<feature>]...")
+    println("       e.g. aeb cargo add serde@1+derive itoa")
+    exit(2)
+}
+
+_sh(cmd: string) {
+    return os.system(cmd)
+}
+
+_sq(s: string) {
+    return string.concat(string.concat("'", string.replace_all(s, "'", "'\\''")), "'")
+}
+
+// --- JSON helpers: missing or wrongly typed values read as null / "" ---
+
+_jo(o: ptr, k: string) {
+    if o == null { return null }
+    if json.json_type(o) != json.JSON_OBJECT { return null }
+    if json.json_object_has(o, k) == 0 { return null }
+    v, e = json.object_get(o, k)
+    if string.length(e) > 0 { return null }
+    return v
+}
+
+_js(o: ptr, k: string) {
+    v = _jo(o, k)
+    if v == null { return "" }
+    if json.json_type(v) != json.JSON_STRING { return "" }
+    s, e = json.get_string(v)
+    if string.length(e) > 0 { return "" }
+    return s
+}
+
+_jn(a: ptr) {
+    if a == null { return 0 }
+    if json.json_type(a) != json.JSON_ARRAY { return 0 }
+    return json.json_array_size(a)
+}
+
+_ja(a: ptr, i: int) {
+    v, _ = json.array_get(a, i)
+    return v
+}
+
+_jstr(v: ptr) {
+    if v == null { return "" }
+    if json.json_type(v) != json.JSON_STRING { return "" }
+    s, _ = json.get_string(v)
+    return s
+}
+
+// --- the package facts the nodes need ---
+
+// _target_of(pkg, kinds) — the first target whose kind is one of kinds
+// (space-separated), or null.
+_target_of(pkg: ptr, kinds: string) {
+    ts = _jo(pkg, "targets")
+    n = _jn(ts)
+    i = 0
+    while i < n {
+        t = _ja(ts, i)
+        ks = _jo(t, "kind")
+        kn = _jn(ks)
+        k = 0
+        while k < kn {
+            if string.contains(" ${kinds} ", " ${_jstr(_ja(ks, k))} ") == 1 { return t }
+            k = k + 1
+        }
+        i = i + 1
+    }
+    return null
+}
+
+_is_proc_macro(pkg: ptr) {
+    t = _target_of(pkg, "lib rlib proc-macro dylib cdylib staticlib")
+    if t == null { return 0 }
+    ks = _jo(t, "kind")
+    kn = _jn(ks)
+    k = 0
+    while k < kn {
+        if string.equals(_jstr(_ja(ks, k)), "proc-macro") == 1 { return 1 }
+        k = k + 1
+    }
+    return 0
+}
+
+// _declared(pkg) — every feature the package declares, sorted, as csv
+// (Cargo's --check-cfg values), plus the implicit ones its optional deps make.
+_declared(pkg: ptr) {
+    names = list.new()
+    fo = _jo(pkg, "features")
+    if fo != null {
+        n = json.object_size(fo)
+        i = 0
+        while i < n {
+            k, _v, _e = json.object_entry(fo, i)
+            _a = list.add(names, string.concat(k, ""))
+            i = i + 1
+        }
+    }
+    // sort (insertion; a package declares tens at most)
+    m = list.size(names)
+    a = 1
+    while a < m {
+        b = a
+        while b > 0 {
+            x, _ = list.get_string(names, b - 1)
+            y, _ = list.get_string(names, b)
+            if string.compare(x, y) > 0 {
+                list.set(names, b - 1, y)
+                list.set(names, b, x)
+                b = b - 1
+            } else {
+                b = 0
+            }
+        }
+        a = a + 1
+    }
+    out = ""
+    j = 0
+    while j < m {
+        v, _ = list.get_string(names, j)
+        if j > 0 { out = string.concat(out, ",") }
+        out = string.concat(out, v)
+        j = j + 1
+    }
+    return out
+}
+
+_rel(base: string, p: string) {
+    b = string.concat(base, "/")
+    if string.starts_with(p, b) == 1 { return string.substring(p, string.length(b), string.length(p)) }
+    return p
+}
+
+// _lock_checksums(text) — "name version" -> checksum, from Cargo.lock.
+_lock_checksums(text: string) {
+    m = map.new()
+    lines = string.split(text, "\n")
+    n = string.array_size(lines)
+    name = ""
+    ver = ""
+    i = 0
+    while i < n {
+        l = string.trim(string.array_get(lines, i))
+        if string.equals(l, "[[package]]") == 1 {
+            name = ""
+            ver = ""
+        }
+        if string.starts_with(l, "name = \"") == 1 { name = string.substring(l, 8, string.length(l) - 1) }
+        if string.starts_with(l, "version = \"") == 1 { ver = string.substring(l, 11, string.length(l) - 1) }
+        if string.starts_with(l, "checksum = \"") == 1 {
+            _p = map.put(m, "${name} ${ver}", string.substring(l, 12, string.length(l) - 1))
+        }
+        i = i + 1
+    }
+    string.array_free(lines)
+    return m
+}
+
+// _node_path(into, name, ver, mode) — where a unit's build file goes.
+_node_path(into: string, name: string, ver: string, mode: string) {
+    if string.equals(mode, "host") == 1 { return "${into}/${name}/${ver}/host/.crate.ae" }
+    return "${into}/${name}/${ver}/.crate.ae"
+}
+
+_write_if_changed(p: string, body: string) {
+    old, err = io.read_file(p)
+    if string.length(err) == 0 && string.equals(old, body) == 1 { return 0 }
+    _mk = _sh("mkdir -p ${_sq(path.dirname(p))}")
+    werr = io.write_file(p, body)
+    if string.length(werr) > 0 {
+        println("aeb cargo: cannot write ${p}: ${werr}")
+        exit(1)
+    }
+    return 1
+}
+
+main() {
+    argc = aether_args_count()
+    // argv: aeb-cargo <aeb_home> add [...]
+    if argc < 4 { _usage() }
+    if string.equals(aether_args_get(2), "add") == 0 { _usage() }
+    into = "third_party/rust"
+    asks = list.new()
+    i = 3
+    while i < argc {
+        a = aether_args_get(i)
+        if string.equals(a, "--into") == 1 {
+            if i + 1 >= argc { _usage() }
+            into = aether_args_get(i + 1)
+            i = i + 1
+        } else if string.starts_with(a, "-") == 1 {
+            _usage()
+        } else {
+            _l = list.add(asks, a)
+        }
+        i = i + 1
+    }
+    if list.size(asks) == 0 { _usage() }
+    if string.length(os.which("cargo")) == 0 {
+        println("aeb cargo: cargo is not on PATH (it is needed here, to resolve; builds run without it)")
+        exit(1)
+    }
+
+    // roots.txt: name \t req \t features, merged with what was asked now
+    roots_f = "${into}/roots.txt"
+    names = list.new()
+    reqs = map.new()
+    feats = map.new()
+    rt, rerr = io.read_file(roots_f)
+    if string.length(rerr) == 0 {
+        rl = string.split(rt, "\n")
+        rn = string.array_size(rl)
+        ri = 0
+        while ri < rn {
+            line = string.array_get(rl, ri)
+            if string.length(string.trim(line)) > 0 && string.starts_with(line, "#") == 0 {
+                cols = string.split(line, "\t")
+                if string.array_size(cols) >= 2 {
+                    nm = string.array_get(cols, 0)
+                    if map.has(reqs, nm) == 0 { _a = list.add(names, string.concat(nm, "")) }
+                    _r = map.put(reqs, nm, string.concat(string.array_get(cols, 1), ""))
+                    fv = ""
+                    if string.array_size(cols) >= 3 { fv = string.array_get(cols, 2) }
+                    _f = map.put(feats, nm, string.concat(fv, ""))
+                }
+                string.array_free(cols)
+            }
+            ri = ri + 1
+        }
+        string.array_free(rl)
+    }
+    ai = 0
+    while ai < list.size(asks) {
+        a, _ = list.get_string(asks, ai)
+        fpart = ""
+        plus = string.index_of(a, "+")
+        if plus >= 0 {
+            fpart = string.replace_all(string.substring(a, plus + 1, string.length(a)), "+", ",")
+            a = string.substring(a, 0, plus)
+        }
+        req = "*"
+        at = string.index_of(a, "@")
+        if at >= 0 {
+            req = string.substring(a, at + 1, string.length(a))
+            a = string.substring(a, 0, at)
+        }
+        if string.length(a) == 0 { _usage() }
+        if map.has(reqs, a) == 0 { _a2 = list.add(names, string.concat(a, "")) }
+        _r2 = map.put(reqs, a, req)
+        _f2 = map.put(feats, a, fpart)
+        ai = ai + 1
+    }
+
+    // the resolver crate: a Cargo.toml naming the roots, and an empty lib
+    rdir = "${into}/_resolve"
+    _mk = _sh("mkdir -p ${_sq(rdir)}/src")
+    toml = "# Written by `aeb cargo add` from ../roots.txt: Cargo resolves this, nothing builds it.\n[package]\nname = \"aeb-cargo-roots\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[lib]\npath = \"src/lib.rs\"\n\n[dependencies]\n"
+    roots_txt = "# Written by `aeb cargo add`: the crates asked for (name, version req, features).\n"
+    ni = 0
+    while ni < list.size(names) {
+        nm2, _ = list.get_string(names, ni)
+        rq, _ = map.get_string(reqs, nm2)
+        fz, _ = map.get_string(feats, nm2)
+        roots_txt = string.concat(roots_txt, "${nm2}\t${rq}\t${fz}\n")
+        flist = ""
+        if string.length(fz) > 0 {
+            fs_ = string.split(fz, ",")
+            fn = string.array_size(fs_)
+            fi = 0
+            while fi < fn {
+                if fi > 0 { flist = string.concat(flist, ", ") }
+                flist = string.concat(flist, "\"${string.trim(string.array_get(fs_, fi))}\"")
+                fi = fi + 1
+            }
+            string.array_free(fs_)
+        }
+        toml = string.concat(toml, "${nm2} = { version = \"${rq}\", features = [${flist}] }\n")
+        ni = ni + 1
+    }
+    _w1 = _write_if_changed("${rdir}/Cargo.toml", toml)
+    if file.exists("${rdir}/src/lib.rs") == 0 { _w2 = io.write_file("${rdir}/src/lib.rs", "") }
+
+    host = ""
+    hv, _hve = os.exec("rustc -vV")
+    hl = string.split(hv, "\n")
+    hn = string.array_size(hl)
+    hi = 0
+    while hi < hn {
+        l = string.trim(string.array_get(hl, hi))
+        if string.starts_with(l, "host: ") == 1 { host = string.substring(l, 6, string.length(l)) }
+        hi = hi + 1
+    }
+    string.array_free(hl)
+    if string.length(host) == 0 {
+        println("aeb cargo: rustc -vV named no host (is rustc on PATH?)")
+        exit(1)
+    }
+    meta_f = "${rdir}/target/metadata.json"
+    _mk2 = _sh("mkdir -p ${_sq(rdir)}/target")
+    rc = _sh("cargo metadata --format-version 1 --filter-platform ${_sq(host)} --manifest-path ${_sq(rdir)}/Cargo.toml > ${_sq(meta_f)}")
+    if rc != 0 {
+        println("aeb cargo: cargo metadata failed (exit ${rc}); nothing written")
+        exit(1)
+    }
+    mt, merr = io.read_file(meta_f)
+    if string.length(merr) > 0 { println("aeb cargo: ${merr}") exit(1) }
+    meta, perr = json.parse(mt)
+    if string.length(perr) > 0 { println("aeb cargo: cargo metadata's output: ${perr}") exit(1) }
+    lt, lerr = io.read_file("${rdir}/Cargo.lock")
+    if string.length(lerr) > 0 { println("aeb cargo: no Cargo.lock beside ${rdir}/Cargo.toml") exit(1) }
+    sums = _lock_checksums(lt)
+
+    pkgs = map.new()
+    pa = _jo(meta, "packages")
+    pn = _jn(pa)
+    pi = 0
+    while pi < pn {
+        p = _ja(pa, pi)
+        _pp = map.put(pkgs, _js(p, "id"), p)
+        pi = pi + 1
+    }
+    nodes = map.new()
+    resolve = _jo(meta, "resolve")
+    na = _jo(resolve, "nodes")
+    nn = _jn(na)
+    nj = 0
+    while nj < nn {
+        nd = _ja(na, nj)
+        _np = map.put(nodes, _js(nd, "id"), nd)
+        nj = nj + 1
+    }
+    root = _js(resolve, "root")
+
+    // units: (package id, mode), from the roots' normal deps down, the way
+    // Cargo decides what is built for the host
+    units = list.new()
+    seen = map.new()
+    work = list.new()
+    rnode, _ = map.get(nodes, root)
+    rdeps = _jo(rnode, "deps")
+    rdn = _jn(rdeps)
+    rdi = 0
+    while rdi < rdn {
+        d = _ja(rdeps, rdi)
+        dpid = _js(d, "pkg")
+        dpkg, _ = map.get(pkgs, dpid)
+        m0 = "target"
+        if _is_proc_macro(dpkg) == 1 { m0 = "host" }
+        _w = list.add(work, "${m0}\t${dpid}")
+        rdi = rdi + 1
+    }
+    while list.size(work) > 0 {
+        last = list.size(work) - 1
+        item, _ = list.get_string(work, last)
+        list.remove(work, last)
+        if map.has(seen, item) == 0 {
+            _s = map.put(seen, item, "1")
+            _u = list.add(units, item)
+            tab = string.index_of(item, "\t")
+            mode = string.substring(item, 0, tab)
+            pid = string.substring(item, tab + 1, string.length(item))
+            pkg, _ = map.get(pkgs, pid)
+            nd2, _ = map.get(nodes, pid)
+            child = mode
+            if _is_proc_macro(pkg) == 1 { child = "host" }
+            ds = _jo(nd2, "deps")
+            dn = _jn(ds)
+            di = 0
+            while di < dn {
+                d2 = _ja(ds, di)
+                cpid = _js(d2, "pkg")
+                cpkg, _ = map.get(pkgs, cpid)
+                dks = _jo(d2, "dep_kinds")
+                dkn = _jn(dks)
+                dk = 0
+                while dk < dkn {
+                    kind = _js(_ja(dks, dk), "kind")
+                    if string.length(kind) == 0 {
+                        cm = child
+                        if _is_proc_macro(cpkg) == 1 { cm = "host" }
+                        _w2 = list.add(work, "${cm}\t${cpid}")
+                    }
+                    if string.equals(kind, "build") == 1 { _w3 = list.add(work, "host\t${cpid}") }
+                    dk = dk + 1
+                }
+                di = di + 1
+            }
+        }
+    }
+
+    // refuse what Tier 2 does not build: a package not from crates.io
+    refused = 0
+    ui = 0
+    while ui < list.size(units) {
+        it, _ = list.get_string(units, ui)
+        pid2 = string.substring(it, string.index_of(it, "\t") + 1, string.length(it))
+        pk, _ = map.get(pkgs, pid2)
+        src = _js(pk, "source")
+        if string.starts_with(src, "registry+https://github.com/rust-lang/crates.io-index") == 0 && string.starts_with(src, "sparse+https://index.crates.io/") == 0 {
+            println("aeb cargo: ${_js(pk, "name")} ${_js(pk, "version")} is not from crates.io (${src}); only crates.io packages are taken")
+            refused = 1
+        }
+        ui = ui + 1
+    }
+    if refused == 1 { exit(1) }
+
+    written = 0
+    same = 0
+    ui = 0
+    while ui < list.size(units) {
+        it2, _ = list.get_string(units, ui)
+        tab2 = string.index_of(it2, "\t")
+        mode2 = string.substring(it2, 0, tab2)
+        pid3 = string.substring(it2, tab2 + 1, string.length(it2))
+        pk2, _ = map.get(pkgs, pid3)
+        nd3, _ = map.get(nodes, pid3)
+        name = _js(pk2, "name")
+        ver = _js(pk2, "version")
+        sum = ""
+        if map.has(sums, "${name} ${ver}") == 1 { sum, _ = map.get_string(sums, "${name} ${ver}") }
+        if string.length(sum) == 0 {
+            println("aeb cargo: Cargo.lock has no checksum for ${name} ${ver}")
+            exit(1)
+        }
+        pdir = path.dirname(_js(pk2, "manifest_path"))
+        lt2 = _target_of(pk2, "lib rlib proc-macro dylib cdylib staticlib")
+        if lt2 == null {
+            println("aeb cargo: ${name} ${ver} has no library target; skipped")
+        } else {
+            pm = _is_proc_macro(pk2)
+            child2 = mode2
+            if pm == 1 { child2 = "host" }
+            deps_txt = ""
+            bs_txt = ""
+            ren_txt = ""
+            ds2 = _jo(nd3, "deps")
+            dn2 = _jn(ds2)
+            dj = 0
+            while dj < dn2 {
+                d3 = _ja(ds2, dj)
+                cpid2 = _js(d3, "pkg")
+                cpkg2, _ = map.get(pkgs, cpid2)
+                alias = _js(d3, "name")
+                clt = _target_of(cpkg2, "lib rlib proc-macro dylib cdylib staticlib")
+                cname = string.replace_all(_js(clt, "name"), "-", "_")
+                normal_path = ""
+                build_path = ""
+                dks2 = _jo(d3, "dep_kinds")
+                dkn2 = _jn(dks2)
+                dk2 = 0
+                while dk2 < dkn2 {
+                    kind2 = _js(_ja(dks2, dk2), "kind")
+                    if string.length(kind2) == 0 {
+                        cm2 = child2
+                        if _is_proc_macro(cpkg2) == 1 { cm2 = "host" }
+                        normal_path = _node_path(into, _js(cpkg2, "name"), _js(cpkg2, "version"), cm2)
+                    }
+                    if string.equals(kind2, "build") == 1 {
+                        build_path = _node_path(into, _js(cpkg2, "name"), _js(cpkg2, "version"), "host")
+                    }
+                    dk2 = dk2 + 1
+                }
+                if string.length(normal_path) > 0 {
+                    deps_txt = string.concat(deps_txt, "        dep(\"${normal_path}\")\n")
+                }
+                if string.length(build_path) > 0 {
+                    if string.equals(build_path, normal_path) == 0 {
+                        deps_txt = string.concat(deps_txt, "        dep(\"${build_path}\")\n")
+                        bs_txt = string.concat(bs_txt, "            for_build_script(\"${build_path}\")\n")
+                    } else {
+                        bs_txt = string.concat(bs_txt, "            for_build_script_too(\"${build_path}\")\n")
+                    }
+                }
+                if string.length(cname) > 0 && string.equals(cname, alias) == 0 {
+                    ren_txt = string.concat(ren_txt, "            dep_rename(\"${cname}\", \"${alias}\")\n")
+                }
+                dj = dj + 1
+            }
+            fl = _jo(nd3, "features")
+            fcsv = ""
+            fk = 0
+            while fk < _jn(fl) {
+                if fk > 0 { fcsv = string.concat(fcsv, ",") }
+                fcsv = string.concat(fcsv, _jstr(_ja(fl, fk)))
+                fk = fk + 1
+            }
+            ctype = "lib"
+            if pm == 1 { ctype = "proc-macro" }
+            body = "// ${name} ${ver} from crates.io, built for the ${mode2}.\n"
+            body = string.concat(body, "// Written by `aeb cargo add`; run that again rather than edit this.\n")
+            body = string.concat(body, "import bldr\nimport rust\naeb(cap) {\n    bldr.build() {\n")
+            body = string.concat(body, deps_txt)
+            body = string.concat(body, "        rust.rustc() {\n")
+            body = string.concat(body, "            crates_io(\"${name}\", \"${ver}\", \"${sum}\")\n")
+            body = string.concat(body, "            crate_name(\"${string.replace_all(_js(lt2, "name"), "-", "_")}\")\n")
+            body = string.concat(body, "            crate_type(\"${ctype}\")\n")
+            body = string.concat(body, "            edition(\"${_js(lt2, "edition")}\")\n")
+            body = string.concat(body, "            crate_root(\"${_rel(pdir, _js(lt2, "src_path"))}\")\n")
+            if string.length(fcsv) > 0 { body = string.concat(body, "            features(\"${fcsv}\")\n") }
+            body = string.concat(body, "            declared_features(\"${_declared(pk2)}\")\n")
+            bt = _target_of(pk2, "custom-build")
+            if bt != null { body = string.concat(body, "            build_script(\"${_rel(pdir, _js(bt, "src_path"))}\")\n") }
+            body = string.concat(body, bs_txt)
+            lk = _js(pk2, "links")
+            if string.length(lk) > 0 { body = string.concat(body, "            links(\"${lk}\")\n") }
+            body = string.concat(body, ren_txt)
+            body = string.concat(body, "            cap_lints(\"warn\")\n")
+            if string.equals(mode2, "host") == 1 { body = string.concat(body, "            unit(\"host\")\n") }
+            body = string.concat(body, "        }\n    }\n}\n")
+            if _write_if_changed(_node_path(into, name, ver, mode2), body) == 1 { written = written + 1 } else { same = same + 1 }
+        }
+        ui = ui + 1
+    }
+    _w4 = _write_if_changed(roots_f, roots_txt)
+    println("aeb cargo: ${list.size(units)} crate units (${written} written, ${same} unchanged) under ${into}")
+    // what a crate of the user's writes to use each root
+    rdi = 0
+    while rdi < rdn {
+        d4 = _ja(rdeps, rdi)
+        dp4, _ = map.get(pkgs, _js(d4, "pkg"))
+        m4 = "target"
+        if _is_proc_macro(dp4) == 1 { m4 = "host" }
+        println("  dep(\"${_node_path(into, _js(dp4, "name"), _js(dp4, "version"), m4)}\")")
+        rdi = rdi + 1
+    }
+    return 0
+}

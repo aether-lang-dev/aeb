@@ -1,0 +1,101 @@
+// rust Tier 2: the pure pieces around a crates.io crate and a build script —
+// what a build script's output means (Cargo's custom_build.rs rules), the
+// environment it and the crate's rustc see, and the extra rustc arguments.
+import std.spec
+import rust (bs_output, cfg_env, env_prefix, build_script_cmd, rustc_tier2_args, pkg_env, crates_io_url)
+import std.list
+import std.map
+import std.string
+
+_l(m: ptr, k: string) {
+    l, _ = map.get(m, k)
+    return l
+}
+
+_s(l: ptr, i: int) {
+    v, _ = list.get_string(l, i)
+    return v
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "rust.bs_output") {
+        spec.it("reads both syntaxes and sends each key to its place") callback {
+            out = "cargo:rustc-cfg=has_foo\ncargo::rustc-check-cfg=cfg(has_foo)\ncargo:rustc-env=GIT=abc\ncargo:rustc-link-lib=static=z\ncargo:rustc-link-search=native=/opt/z\ncargo:rerun-if-changed=build.rs\ncargo::rerun-if-env-changed=CC\ncargo:warning=careful\nnot a directive\n"
+            r = bs_output(out, 0)
+            spec.assert_str_eq(_s(_l(r, "cfg"), 0), "has_foo", "cfg")
+            spec.assert_str_eq(_s(_l(r, "check_cfg"), 0), "cfg(has_foo)", "check-cfg")
+            spec.assert_str_eq(_s(_l(r, "env"), 0), "GIT=abc", "env")
+            spec.assert_str_eq(_s(_l(r, "link_lib"), 0), "static=z", "link-lib")
+            spec.assert_str_eq(_s(_l(r, "link_search"), 0), "native=/opt/z", "link-search")
+            spec.assert_str_eq(_s(_l(r, "rerun_file"), 0), "build.rs", "rerun-if-changed")
+            spec.assert_str_eq(_s(_l(r, "rerun_env"), 0), "CC", "rerun-if-env-changed")
+            spec.assert_str_eq(_s(_l(r, "warning"), 0), "careful", "warning")
+            spec.assert_true(list.size(_l(r, "meta")) == 0, "no metadata without links")
+        }
+        spec.it("metadata: cargo::metadata always, an unknown old key only with links") callback {
+            out = "cargo::metadata=root=/x\ncargo:include=/y/include\ncargo:rustc-flags=-lfoo\n"
+            r = bs_output(out, 1)
+            spec.assert_true(list.size(_l(r, "meta")) == 2, "two metadata lines")
+            spec.assert_str_eq(_s(_l(r, "meta"), 0), "root=/x", "new syntax")
+            spec.assert_str_eq(_s(_l(r, "meta"), 1), "include=/y/include", "old syntax, links")
+            r2 = bs_output(out, 0)
+            spec.assert_true(list.size(_l(r2, "meta")) == 1, "old-syntax key is not metadata without links")
+        }
+    }
+    spec.describe(fw, "rust.cfg_env") {
+        spec.it("joins values, leaves out feature and debug_assertions") callback {
+            got = cfg_env("debug_assertions\npanic=\"unwind\"\ntarget_arch=\"x86_64\"\ntarget_feature=\"sse\"\ntarget_feature=\"sse2\"\nunix\nfeature=\"x\"\n")
+            spec.assert_true(list.size(got) == 4, "four keys")
+            spec.assert_str_eq(_s(got, 0), "CARGO_CFG_PANIC=unwind", "panic")
+            spec.assert_str_eq(_s(got, 2), "CARGO_CFG_TARGET_FEATURE=sse,sse2", "joined")
+            spec.assert_str_eq(_s(got, 3), "CARGO_CFG_UNIX=", "a bare key")
+        }
+    }
+    spec.describe(fw, "rust.env_prefix / pkg_env") {
+        spec.it("quotes values for sh") callback {
+            l = list.new()
+            _a = list.add(l, "A=x y")
+            _b = list.add(l, "B=it's")
+            spec.assert_str_eq(env_prefix(l), "A='x y' B='it'\\''s' ", "prefix")
+        }
+        spec.it("splits a pre-release version the way Cargo does") callback {
+            e = pkg_env("syn", "2.0.1-beta.3", "/src/syn", "syn")
+            spec.assert_str_eq(_s(e, 0), "CARGO_MANIFEST_DIR=/src/syn", "manifest dir")
+            spec.assert_str_eq(_s(e, 4), "CARGO_PKG_VERSION_MAJOR=2", "major")
+            spec.assert_str_eq(_s(e, 6), "CARGO_PKG_VERSION_PATCH=1", "patch")
+            spec.assert_str_eq(_s(e, 7), "CARGO_PKG_VERSION_PRE=beta.3", "pre")
+            spec.assert_str_eq(_s(e, list.size(e) - 1), "CARGO_CRATE_NAME=syn", "crate name")
+        }
+    }
+    spec.describe(fw, "rust.build_script_cmd / rustc_tier2_args") {
+        spec.it("a build script is a host bin named build_script_build") callback {
+            ext = list.new()
+            _e = list.add(ext, "autocfg=/t/autocfg/libautocfg.rlib")
+            dirs = list.new()
+            _d = list.add(dirs, "/t/autocfg")
+            got = build_script_cmd("rustc", "2018", "/s/build.rs", "/t/x/build-script", "m1", "std", ext, dirs, "warn")
+            spec.assert_str_eq(got, "'rustc' --crate-name build_script_build --edition=2018 '/s/build.rs' --crate-type bin --emit=dep-info,link -C embed-bitcode=no --cfg 'feature=\"std\"' -C metadata=m1 --out-dir '/t/x/build-script' -L 'dependency=/t/autocfg' --extern 'autocfg=/t/autocfg/libautocfg.rlib' --cap-lints warn", "cmd")
+        }
+        spec.it("the crate gets its build script's cfgs, libs and every search path below it") callback {
+            bs = bs_output("cargo:rustc-cfg=fast\ncargo:rustc-link-lib=z\ncargo:rustc-link-search=native=/z\n", 0)
+            nat = list.new()
+            _n = list.add(nat, "native=/z")
+            _n2 = list.add(nat, "native=/below")
+            got = rustc_tier2_args(bs, nat, "warn", "-")
+            spec.assert_str_eq(got, " --cfg 'fast' -l 'z' -L 'native=/z' -L 'native=/below' --cap-lints warn", "args")
+            spec.assert_str_eq(rustc_tier2_args(null, list.new(), "", "-"), "", "nothing to add")
+        }
+        spec.it("Cargo's --check-cfg pair, with the declared features") callback {
+            got = rustc_tier2_args(null, list.new(), "", "default,std")
+            spec.assert_str_eq(got, " --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values(\"default\", \"std\"))'", "pair")
+            bs = bs_output("cargo::rustc-check-cfg=cfg(fast)\n", 0)
+            got2 = rustc_tier2_args(bs, list.new(), "", "-")
+            spec.assert_true(string.starts_with(got2, " --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' --check-cfg 'cfg(fast)'") == 1, got2)
+        }
+        spec.it("crates.io's download path") callback {
+            spec.assert_str_eq(crates_io_url("itoa", "1.0.19"), "https://static.crates.io/crates/itoa/itoa-1.0.19.crate", "url")
+        }
+    }
+    return spec.run_summary(fw)
+}

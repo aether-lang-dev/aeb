@@ -85,7 +85,7 @@ the other four with `ts`/`javascript`).
 | `pnpm` | delegated | none | delegated / lockfile | none | none | none | no | none | `pnpm.resolve` (union add), `pnpm.install` (honours pnpm-lock.yaml), `pnpm.run` |
 | `python` | none | aeb / delegated | delegated | delegated | none | none | no | none | direct: `python.pytest`; fallback: `python.test`, `python.package_existing` |
 | `ruby` | none | aeb | delegated | aeb | none | none | no | none |  |
-| `rust` | delegated | delegated | delegated | delegated | none | delegated | yes | none | both forms delegated: `rust.cargo_project` (generated Cargo.toml), `rust.cargo_project_existing` |
+| `rust` | aeb / delegated | aeb / delegated | lockfile / delegated | none / delegated | none | module-only / delegated | yes | none | direct: `rust.rustc`, `rust.rustc_test` (rustc per crate; crates.io crates as `aeb cargo add` nodes, build scripts run by aeb); fallback: `rust.cargo_project` (generated Cargo.toml), `rust.cargo_project_existing` |
 | `scala` | aeb | aeb | aeb | aeb | none | module-only | yes | none |  |
 | `swift` | delegated | delegated | delegated | delegated | none | delegated | no | none |  |
 | `ts` | aeb | aeb | delegated | none | none | module-only | yes | none | `ts.tsc` and `ts.tsc_files` (both cached through one shared path), `ts.mocha` (not cached) |
@@ -120,6 +120,7 @@ a C-extension compile and on test (busted/interpreter) only.
 | SDK | aeb | delegated |
 |---|---|---|
 | `ts` | compile (`tsc`), test (mocha via node) | resolve (`pnpm add`) |
+| `rust` | compile and test (`rustc` per crate), build scripts, fetching and checking crates.io `.crate`s | resolution (`cargo metadata`, once, at `aeb cargo add`); the `cargo_*` forms |
 | `dart` | compile (`dart compile`), test, package | resolve (`dart pub get`) |
 | `python` | test (`pytest` in an aeb venv) | resolve (`pip`), package (`python -m build`), no compile |
 | `ruby` | test, package (`gem build`) | resolve (`bundle install`), no compile |
@@ -131,7 +132,7 @@ a C-extension compile and on test (busted/interpreter) only.
 | `angular` | `ngc` | `ng build`, resolve (pnpm) |
 | `webpack` | package (runs `webpack`) | resolve (pnpm) |
 
-**Fully delegated:** `rust`, `go`, `dotnet`, `swift`, `zig`, `elixir`, `haskell`,
+**Fully delegated:** `go`, `dotnet`, `swift`, `zig`, `elixir`, `haskell`,
 `gleam`, `moonbit`, `javascript`. (`pnpm` is the delegated resolver/script
 runner for the JS family.) For these, aeb adds the graph, the cache (where
 wired), result capture and cross-language artifact handoff, but not the
@@ -143,7 +144,7 @@ Brief and factual; this is a map, not a design.
 
 | SDK | Delegated to | Direct form would need |
 |---|---|---|
-| `rust` | `cargo build/check/test` | `rustc` per crate with `--extern`/`-L` for every dependency; a resolver (cargo's index/registry, `Cargo.lock` as the lockfile input); `build.rs` and proc-macros must be built and run during the build (code execution at build time, build-script output directives). |
+| `rust` | `cargo build/check/test` (the `cargo_*` forms) | Built (`rust.rustc`, Tiers 1 and 2): `rustc` per crate, crates.io through `aeb cargo add`, build scripts run by aeb. Still Cargo's: the resolution itself, and with it resolver 2's separate host and target feature sets, which `cargo metadata` does not report. |
 | `go` | `go build`, `go test`, `go mod tidy` | `go tool compile`/`link` driven per package in import order; `go.mod`/`go.sum` as lockfile input (module download and verification); cgo and `go:generate` run build-time code. |
 | `dotnet` | `dotnet build/test` (restore implicit) | `csc` (Roslyn) with references; NuGet resolution from `packages.lock.json` or aeb's own resolver; MSBuild targets, analyzers and source generators run in the build. |
 | `swift` | `swift package resolve/build/test` | `swiftc` per module in dependency order; `Package.resolved` as lockfile; `Package.swift` manifests, plugins and macros execute code. |
@@ -557,24 +558,26 @@ Grammar: rust.rustc, rust.rustc_test, rust.cargo_project, rust.cargo_project_exi
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| rust | compile | aeb | lib/rust/module.ae:2163 | `rustc_cmd(` | rust.rustc |
-| rust | test | aeb | lib/rust/module.ae:2226 | `rustc_cmd(` | rust.rustc_test |
-| rust | resolve | aeb | lib/rust/module.ae:2050 | `rust_dep_dirs_including_transitive` | rust.rustc |
-| rust | incremental | module-only | lib/rust/module.ae:2167 | `_rustc_key(` | rust.rustc |
-| rust | compile | delegated | lib/rust/module.ae:1343 | `cargo build` | rust.cargo_project |
-| rust | compile | delegated | lib/rust/module.ae:1231 | `cargo_build_cmd` | rust.cargo_project_existing |
-| rust | compile | delegated | lib/rust/module.ae:1674 | `cargo build -p` | rust.build_crate |
+| rust | compile | aeb | lib/rust/module.ae:1980 | `rustc_cmd(` | rust.rustc |
+| rust | test | aeb | lib/rust/module.ae:1980 | `rustc_cmd(` | rust.rustc_test |
+| rust | resolve | aeb | lib/rust/module.ae:1932 | `rust_dep_dirs_including_transitive` | rust.rustc |
+| rust | incremental | module-only | lib/rust/module.ae:2041 | `_rustc_key(` | rust.rustc |
+| rust | resolve | lockfile | lib/rust/module.ae:2507 | `_crate_source(` | rust.rustc (crates_io, from `aeb cargo add`) |
+| rust | compile | aeb | lib/rust/module.ae:2355 | `build_script_cmd(` | rust.rustc (build_script) |
+| rust | compile | delegated | lib/rust/module.ae:1344 | `cargo build` | rust.cargo_project |
+| rust | compile | delegated | lib/rust/module.ae:1232 | `cargo_build_cmd` | rust.cargo_project_existing |
+| rust | compile | delegated | lib/rust/module.ae:1675 | `cargo build -p` | rust.build_crate |
 | rust | compile | delegated | lib/rust/module.ae:915 | `cargo check --workspace` | rust.check_workspace |
-| rust | compile | delegated | lib/rust/module.ae:1547 | `cargo check -p` | rust.check |
-| rust | test | delegated | lib/rust/module.ae:1278 | `cargo test` | rust.cargo_test_existing |
+| rust | compile | delegated | lib/rust/module.ae:1548 | `cargo check -p` | rust.check |
+| rust | test | delegated | lib/rust/module.ae:1279 | `cargo test` | rust.cargo_test_existing |
 | rust | test | delegated | lib/rust/module.ae:936 | `cargo test --workspace` | rust.test_workspace |
-| rust | test | delegated | lib/rust/module.ae:1621 | `cargo test -p` | rust.test |
-| rust | resolve | delegated | lib/rust/module.ae:1003 | `rust_registry_deps_including_transitive` | rust.crate_registry |
-| rust | resolve | delegated | lib/rust/module.ae:1432 | `crates-io` | rust.cargo_project_existing |
-| rust | package | delegated | lib/rust/module.ae:1343 | `cargo build` | rust.cargo_project |
-| rust | incremental | delegated | lib/rust/module.ae:818 | `cargo has its own` | rust.cargo_project |
-| rust | cache | yes | lib/rust/module.ae:1120 | `cache.available` | rust.cargo_project |
-| rust | cache | yes | lib/rust/module.ae:1506 | `cache.available` | rust.cargo_build |
+| rust | test | delegated | lib/rust/module.ae:1622 | `cargo test -p` | rust.test |
+| rust | resolve | delegated | lib/rust/module.ae:1004 | `rust_registry_deps_including_transitive` | rust.crate_registry |
+| rust | resolve | delegated | lib/rust/module.ae:1433 | `crates-io` | rust.cargo_project_existing |
+| rust | package | delegated | lib/rust/module.ae:1344 | `cargo build` | rust.cargo_project |
+| rust | incremental | delegated | lib/rust/module.ae:819 | `cargo has its own` | rust.cargo_project |
+| rust | cache | yes | lib/rust/module.ae:1121 | `cache.available` | rust.cargo_project |
+| rust | cache | yes | lib/rust/module.ae:1507 | `cache.available` | rust.cargo_build |
 
 ### scala
 

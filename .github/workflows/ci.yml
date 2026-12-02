@@ -240,6 +240,12 @@ jobs:
       # PATH; a lib, a proc-macro, a bin over both, a cdylib; incremental.
       - name: rust rustc tier 1
         run: itests/rust-rustc-tier1.sh
+      # rust Tier 2: `aeb cargo add` resolves serde+derive/libc/itoa/proc-macro2
+      # once with Cargo; builds then run rustc and the crates' build scripts
+      # with no cargo on PATH; edits recompile only dependents; a wrong sha256
+      # is refused. SKIPs when crates.io cannot be reached.
+      - name: rust rustc tier 2
+        run: itests/rust-rustc-tier2.sh
       # One aeb invocation builds with one Aether toolchain: AETHER_FETCH and a
       # newer release (both from get.sh) never meet in one compile and link,
       # whatever AETHER_HOME says, and helpers are rebuilt per toolchain.

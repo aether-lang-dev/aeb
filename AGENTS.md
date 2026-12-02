@@ -275,8 +275,8 @@ in step when a dimension's status changes.)
 | Remote build cache                 | Share artifacts across machines (Bazel, Gradle, Turborepo)      | ◐ Partial. `AEB_REMOTE_CACHE_URL` puts a shared store behind the local one (`lib/cache`): a local miss pulls from it, a put pushes to it, the same zlib blobs under the same sha256 sharding, and a remote failure never fails a build (`AEB_REMOTE_CACHE_MODE` off/read/write/readwrite). Shipped backend: a shared FILESYSTEM root (`file:///…` or a path: NFS, a CI volume, a bind mount), like Bazel's `--disk_cache`; `tests/test_remote_cache_roundtrip.ae`. `http(s)://` URLs are recognised but not wired (they no-op). |
 | Affected-target detection          | `git diff` → reverse-dep walk → only-build-changed              | ✓ Done. `aeb --since <ref>` builds only targets impacted by changes; `aeb --print-affected <ref>` lists them. Source-to-target ownership: nearest enclosing dir with a build file. |
 | Hermetic toolchains                | Pinned compiler/runtime per build, downloaded if missing        | ✗ Uses whatever's on `PATH` (selects, never provisions). Deliberate divergence — see `docs/comparisons/aeb-vs-bazel.md` (hermeticity tier) + `docs/design/toolchain-selection-and-locks.md`. |
-| Dependency resolution (transitive) | Maven / npm / Cargo / NuGet closures resolved + classpath built | ◐ Maven only is aeb's own resolver (`tools/aeb-resolve.jar`). npm/pnpm, NuGet, Cargo and Python wheels are delegated to `pnpm`/`npm`, `dotnet build` restore, `cargo`, `pip install`; `rust.crate_registry` only records an artifact. See `docs/sdk-ladder.md`. |
-| Lockfiles for reproducibility      | Pin every transitive dep to exact version + hash                | ◐ Maven only, and not as a single file. With `maven_nodes("<dir>")` every artifact of the closure is a committed build file carrying its jar's sha256 (`aeb mvn add`, or written on first use), versions where poms disagree are a person's `dep_arbitration`, and `--locked` (default when `CI` is set) refuses to write anything new: that set of files IS the lock. `java.jar_pinned` / `mvn_repo` pin coordinate + sha256 by hand. Without `maven_nodes` a coordinate still resolves at build time, unpinned. Other ecosystems: npm, Cargo, NuGet and pip keep their own lockfiles (package-lock, Cargo.lock, ...); aeb neither writes nor checks them. |
+| Dependency resolution (transitive) | Maven / npm / Cargo / NuGet closures resolved + classpath built | ◐ Maven only is aeb's own resolver (`tools/aeb-resolve.jar`). Rust: `cargo metadata` resolves once at `aeb cargo add`, aeb builds the closure with rustc (`rust.rustc`, Tier 2). npm/pnpm, NuGet and Python wheels are delegated to `pnpm`/`npm`, `dotnet build` restore, `pip install`. See `docs/sdk-ladder.md`. |
+| Lockfiles for reproducibility      | Pin every transitive dep to exact version + hash                | ◐ Maven only, and not as a single file. With `maven_nodes("<dir>")` every artifact of the closure is a committed build file carrying its jar's sha256 (`aeb mvn add`, or written on first use), versions where poms disagree are a person's `dep_arbitration`, and `--locked` (default when `CI` is set) refuses to write anything new: that set of files IS the lock. `java.jar_pinned` / `mvn_repo` pin coordinate + sha256 by hand. Without `maven_nodes` a coordinate still resolves at build time, unpinned. Rust: `aeb cargo add` writes each crates.io crate unit as a build file carrying its `.crate`'s sha256, checked fail-closed at build time (the `Cargo.lock` it resolved from is kept beside `roots.txt`). Other ecosystems: npm, NuGet and pip keep their own lockfiles; aeb neither writes nor checks them. |
 | Test orchestration                 | Discover, run, report, parallelise, isolate                     | ◐ Partial. `bash.test` (jobs/pre/post hooks), `*.junit5` etc. exist; per-target pass/fail counts feed `[telemetry]` block (`14/14 PASS` / `28/30 FAIL`). Structured XML reports TODO. |
 | Artifact publishing                | Push to npm / Maven Central / NuGet feed / OCI registry         | ✗ TODO. `shade()` builds fat jars; no `.dist`-side publish step yet.                                    |
 | Build graph visualisation          | DOT / Mermaid / interactive graph                               | ✓ Done. `aeb --graph` (DOT) / `aeb --graph mermaid`. Pipe to `dot -Tsvg` or paste into a Markdown fence. |
@@ -505,13 +505,36 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   also publishes `shared_library_deps_including_transitive`. Reuse key: the
   command line plus the content of rustc's own dep-info inputs and the
   `--extern` files. `itests/rust-rustc-tier1.sh` runs with no cargo on PATH.
-  **Tier 2 (not built):** crates.io via `cargo metadata` as the resolver only
-  (an `aeb cargo add` writing one node per crate), build scripts run by aeb
-  (OUT_DIR, `cargo:`/`cargo::` lines fed to the next rustc; follow Cargo's
-  `custom_build.rs`, MIT), a crate needed for both host and target as two
-  units. A crate graph is all-Cargo or all-rustc, never mixed (two copies of
-  a dep are two distinct crates). rules_rust (~/scm/rules_rust, Apache-2.0,
-  reference only) needs a NOTICE entry if its Starlark is ported closely.
+  **Tier 2 (built 2026-12-02): crates.io and build scripts, still no Cargo at
+  build time.** `aeb cargo add <crate>[@req][+feature]...` (`tools/aeb-cargo`)
+  is the only place Cargo runs: `cargo metadata` resolves the union of what
+  was ever asked (`third_party/rust/roots.txt`, its `_resolve/Cargo.toml` and
+  the `Cargo.lock` beside it, all committed) and the tool writes one node per
+  crate UNIT: `third_party/rust/<name>/<ver>/.crate.ae` for the target,
+  `.../host/.crate.ae` for the host (a proc-macro, a build-dependency, and
+  what those use). Each is a plain `rust.rustc()` with `crates_io(name, ver,
+  sha256)`; the `.crate` comes from `~/.cache/aeb/crates`, Cargo's download
+  cache or static.crates.io and is checked against the hash (fail-closed;
+  the unpack marker holds the FULL hash, so a doctored hash sharing a prefix
+  is not let through). Build scripts (any crate's, in-tree too:
+  `build_script("build.rs")`) are compiled as host bins and run with Cargo's
+  environment; their `cargo:`/`cargo::` lines go where `custom_build.rs` sends
+  them (rustc-cfg/-check-cfg/-env/-link-lib to the crate, rustc-link-search
+  to it and everything built on it, `links` metadata to direct dependents as
+  DEP_<LINKS>_<KEY>). Rerun when the binary, the env, or a rerun-if-* input
+  changes. Checked against `cargo build -vv` on serde+derive/libc/itoa/
+  proc-macro2: every crate's `--cfg` set (features and build-script cfgs)
+  matches. **Known deviations:** `cargo metadata` reports ONE feature set per
+  package, so a host unit gets the union where resolver 2 would give it less
+  (proc-macro2's host unit gets `default`); and Cargo, on a native build,
+  merges a host unit into the target one when they are identical, where aeb
+  always builds two (unicode-ident twice). Neither changes what links. Not
+  done: git/path packages in the closure (refused, named), `--target`
+  cross-builds, `rustc-link-arg*`, build-script `cargo::error`, pruning
+  nodes a re-resolution no longer needs. `itests/rust-rustc-tier2.sh` (SKIPs
+  offline). A crate graph is all-Cargo or all-rustc, never mixed (two copies
+  of a dep are two distinct crates). rules_rust (~/scm/rules_rust,
+  Apache-2.0) was reference only; nothing of it was ported, so no NOTICE.
 - `lib/webhook/module.ae` — outbound webhook trigger SDK (core, not
   language-specific). `webhook.fire() { url(...) on(...) }` invokes
   a URL when a pipeline node is reached — aeb as the producer side

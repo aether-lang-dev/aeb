@@ -10,6 +10,7 @@ import std.list
 import std.map
 import std.path
 import std.dir
+import std.cryptography
 
 // --- Rust DSL setters ---
 
@@ -2033,38 +2034,6 @@ rustc_cmd(rustc: string, name: string, edition: string, ctype: string, root_src:
     return c
 }
 
-// _rustc_dep_args(ctx) — (externs, ldirs) from this node's deps: each dep that
-// is a rustc crate gives its `name=path` (direct) and its transitive dirs.
-_rustc_dep_args(ctx: ptr) {
-    externs = list.new()
-    ldirs = list.new()
-    seen = " "
-    deps, _ = map.get(ctx, "deps")
-    n = list.size(deps)
-    i = 0
-    while i < n {
-        dp, _ = list.get_string(deps, i)
-        dm = bldr._strip_lang(dp)
-        ext = string.trim(bldr._read_dep_artifact(ctx, dm, "rust_crate"))
-        if string.length(ext) > 0 { _a = list.add(externs, ext) }
-        dirs = bldr._read_dep_artifact(ctx, dm, "rust_dep_dirs_including_transitive")
-        dl = string.split(dirs, "\n")
-        dn = string.array_size(dl)
-        di = 0
-        while di < dn {
-            d = string.trim(string.array_get(dl, di))
-            if string.length(d) > 0 && string.contains(seen, " ${d} ") == 0 {
-                seen = string.concat(seen, "${d} ")
-                _b = list.add(ldirs, d)
-            }
-            di = di + 1
-        }
-        string.array_free(dl)
-        i = i + 1
-    }
-    return externs, ldirs
-}
-
 // _rustc_key(cmd, dfile, externs) — the reuse key: the command line, rustc's
 // version, and the content of every input rustc listed in its dep-info file
 // plus every --extern file. "" (compile) when the dep-info file or any input
@@ -2141,6 +2110,918 @@ _rustc_opts(ctx: ptr, b: ptr, test: int) {
     return name, edition, ctype, path.join(source_dir, root_rel), release, cfgs, features
 }
 
+// ===========================================================================
+// Tier 2: crates.io crates and build scripts, still rustc directly.
+//
+// `aeb cargo add` (tools/aeb-cargo) asks Cargo to RESOLVE a closure once
+// (`cargo metadata`) and writes one build file per crate unit of it:
+//
+//   third_party/rust/<name>/<version>/.crate.ae        built for the target
+//   third_party/rust/<name>/<version>/host/.crate.ae   built for the host (a
+//       proc-macro, a build script's dependency, and what those use)
+//
+// A crate both sides need is two units, in two nodes. Each node is an
+// ordinary rust.rustc() whose source is a pinned .crate:
+//
+//   rust.rustc() {
+//       crates_io("serde", "1.0.229", "<sha256 of the .crate>")
+//       crate_name("serde")  crate_type("lib")  edition("2021")
+//       crate_root("src/lib.rs")         // relative to the package root
+//       features("default,derive,std")
+//       build_script("build.rs")         // compiled for the host, run by aeb
+//       for_build_script("third_party/rust/cc/1.2.0/host/.crate.ae")
+//       links("z")                       // the package's `links` key
+//       dep_rename("serde_core", "core_") // --extern under another name
+//       cap_lints("warn")                // as Cargo does for non-members
+//       unit("host")                     // no -C debuginfo=2, as Cargo
+//   }
+//
+// At build time no Cargo runs. The .crate comes from aeb's cache
+// (~/.cache/aeb/crates), Cargo's own download cache, or static.crates.io,
+// and is checked against the sha256 (fail-closed), like java.jar_pinned.
+//
+// A build script (any crate's, in-tree ones too) is compiled as a host bin,
+// run with Cargo's environment (OUT_DIR, CARGO_PKG_*, CARGO_MANIFEST_DIR,
+// CARGO_FEATURE_*, CARGO_CFG_* from `rustc --print cfg` less feature and
+// debug_assertions, TARGET, HOST, PROFILE, OPT_LEVEL, DEBUG, NUM_JOBS, RUSTC,
+// DEP_<LINKS>_<KEY> from direct deps that declare `links`), and its
+// `cargo:`/`cargo::` lines go where Cargo sends them (custom_build.rs):
+// rustc-cfg, rustc-check-cfg, rustc-env and rustc-link-lib to this crate's
+// rustc; rustc-link-search to it and to every crate built on it; metadata to
+// direct dependents' build scripts. It is run again when its binary, its
+// environment, or what it named with rerun-if-changed / rerun-if-env-changed
+// changes (with none named: any file of an in-tree package; a crates.io
+// package is immutable).
+// ===========================================================================
+
+// crates_io("name", "version", "<sha256>") — this crate's source is that
+// .crate from crates.io, checked against the hash.
+crates_io(_ctx: ptr, name: string, ver: string, sha: string) {
+    _e1 = map.put(_ctx, "crates_io_name", name)
+    _e2 = map.put(_ctx, "crates_io_version", ver)
+    _e3 = map.put(_ctx, "crates_io_sha256", sha)
+}
+
+// build_script("build.rs") — the package's build script, package-relative.
+build_script(_ctx: ptr, p: string) {
+    _e = map.put(_ctx, "build_script", p)
+}
+
+// for_build_script("<dep path>") — that dep() is a build-dependency: its
+// crate is an --extern of the build script, not of the crate.
+for_build_script(_ctx: ptr, dep_path: string) {
+    if map.has(_ctx, "bs_deps") == 0 { _e1 = map.put(_ctx, "bs_deps", list.new()) }
+    l, _ = map.get(_ctx, "bs_deps")
+    _e2 = list.add(l, string.concat(dep_path, ""))
+}
+
+// for_build_script_too("<dep path>") — that dep() is both a dependency and a
+// build-dependency of a host unit (the same unit both ways): its crate goes
+// to the build script and to the crate.
+for_build_script_too(_ctx: ptr, dep_path: string) {
+    if map.has(_ctx, "bs_deps_too") == 0 { _e1 = map.put(_ctx, "bs_deps_too", list.new()) }
+    l, _ = map.get(_ctx, "bs_deps_too")
+    _e2 = list.add(l, string.concat(dep_path, ""))
+}
+
+// declared_features("a,b,c") — every feature the package declares (not only
+// the enabled ones), for `--check-cfg cfg(feature, values(...))` as Cargo
+// passes it.
+declared_features(_ctx: ptr, csv: string) {
+    _e = map.put(_ctx, "declared_features", csv)
+}
+
+// cap_lints("warn") — --cap-lints, as Cargo passes for a non-member crate.
+cap_lints(_ctx: ptr, level: string) {
+    _e = map.put(_ctx, "cap_lints", level)
+}
+
+// links("z") — the package's `links` key: its build script's metadata
+// reaches direct dependents' build scripts as DEP_Z_<KEY>.
+links(_ctx: ptr, name: string) {
+    _e = map.put(_ctx, "links", name)
+}
+
+// dep_rename("lib_name", "alias") — a dep whose crate is lib_name is passed
+// as --extern alias=... (Cargo's `package = ` renames).
+dep_rename(_ctx: ptr, crate: string, alias: string) {
+    if map.has(_ctx, "dep_renames") == 0 { _e1 = map.put(_ctx, "dep_renames", list.new()) }
+    l, _ = map.get(_ctx, "dep_renames")
+    _e2 = list.add(l, "${crate}=${alias}")
+}
+
+// unit("host" | "target") — host units are built as Cargo builds them for
+// the host: without -C debuginfo=2.
+unit(_ctx: ptr, u: string) {
+    _w = bldr._setter_word("rust.unit", u, "host|target")
+    _e = map.put(_ctx, "unit", u)
+}
+
+// crates_io_url(name, ver) — where crates.io serves a .crate. Pure.
+crates_io_url(name: string, ver: string) {
+    return "https://static.crates.io/crates/${name}/${name}-${ver}.crate"
+}
+
+// env_prefix(pairs) — `K='v' K2='v2' ` for a list of "K=V", for sh. Pure.
+env_prefix(pairs: ptr) {
+    out = ""
+    i = 0
+    while i < list.size(pairs) {
+        p, _ = list.get_string(pairs, i)
+        eq = string.index_of(p, "=")
+        if eq > 0 {
+            k = string.substring(p, 0, eq)
+            v = string.substring(p, eq + 1, string.length(p))
+            out = string.concat(out, "${k}=${_sq(v)} ")
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// cfg_env(print_cfg) — the CARGO_CFG_* pairs a build script sees, from
+// `rustc --print cfg`: values of one key joined with ",", and `feature` and
+// `debug_assertions` left out as Cargo leaves them. Pure.
+cfg_env(text: string) {
+    keys = list.new()
+    vals = map.new()
+    lines = string.split(text, "\n")
+    n = string.array_size(lines)
+    i = 0
+    while i < n {
+        line = string.trim(string.array_get(lines, i))
+        if string.length(line) > 0 {
+            k = line
+            v = ""
+            eq = string.index_of(line, "=")
+            if eq > 0 {
+                k = string.substring(line, 0, eq)
+                v = string.substring(line, eq + 1, string.length(line))
+                if string.starts_with(v, "\"") == 1 && string.ends_with(v, "\"") == 1 && string.length(v) >= 2 {
+                    v = string.substring(v, 1, string.length(v) - 1)
+                }
+            }
+            if string.equals(k, "feature") == 0 && string.equals(k, "debug_assertions") == 0 {
+                if map.has(vals, k) == 0 {
+                    _a = list.add(keys, string.concat(k, ""))
+                    _m = map.put(vals, k, string.concat(v, ""))
+                } else {
+                    if string.length(v) > 0 {
+                        prev, _ = map.get_string(vals, k)
+                        if string.length(prev) > 0 { prev = string.concat(prev, ",") }
+                        _m2 = map.put(vals, k, string.concat(prev, v))
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    string.array_free(lines)
+    out = list.new()
+    j = 0
+    while j < list.size(keys) {
+        k2, _ = list.get_string(keys, j)
+        v2, _ = map.get_string(vals, k2)
+        _o = list.add(out, "CARGO_CFG_${string.to_upper(k2)}=${v2}")
+        j = j + 1
+    }
+    return out
+}
+
+// bs_output(text, has_links) — what a build script said, as Cargo reads it
+// (custom_build.rs): a map of lists "cfg", "check_cfg", "env" (K=V),
+// "link_lib", "link_search", "meta" (K=V), "rerun_file", "rerun_env",
+// "warning". `cargo::` is the new syntax (metadata only as
+// `cargo::metadata=K=V`); in the old `cargo:` syntax an unknown key is
+// metadata when the package has `links`. Pure.
+bs_output(text: string, has_links: int) {
+    r = map.new()
+    names = string.split("cfg check_cfg env link_lib link_search meta rerun_file rerun_env warning", " ")
+    nn = string.array_size(names)
+    ni = 0
+    while ni < nn {
+        _p = map.put(r, string.array_get(names, ni), list.new())
+        ni = ni + 1
+    }
+    string.array_free(names)
+    lines = string.split(text, "\n")
+    n = string.array_size(lines)
+    i = 0
+    while i < n {
+        line = string.array_get(lines, i)
+        if string.ends_with(line, "\r") == 1 { line = string.substring(line, 0, string.length(line) - 1) }
+        body = ""
+        is_new = 0
+        if string.starts_with(line, "cargo::") == 1 {
+            body = string.substring(line, 7, string.length(line))
+            is_new = 1
+        } else if string.starts_with(line, "cargo:") == 1 {
+            body = string.substring(line, 6, string.length(line))
+        }
+        eq = string.index_of(body, "=")
+        if eq > 0 {
+            key = string.substring(body, 0, eq)
+            val = string.substring(body, eq + 1, string.length(body))
+            slot = ""
+            if string.equals(key, "rustc-cfg") == 1 { slot = "cfg" }
+            if string.equals(key, "rustc-check-cfg") == 1 { slot = "check_cfg" }
+            if string.equals(key, "rustc-env") == 1 { slot = "env" }
+            if string.equals(key, "rustc-link-lib") == 1 { slot = "link_lib" }
+            if string.equals(key, "rustc-link-search") == 1 { slot = "link_search" }
+            if string.equals(key, "rerun-if-changed") == 1 { slot = "rerun_file" }
+            if string.equals(key, "rerun-if-env-changed") == 1 { slot = "rerun_env" }
+            if string.equals(key, "warning") == 1 { slot = "warning" }
+            if string.equals(key, "metadata") == 1 && is_new == 1 { slot = "meta" }
+            if string.length(slot) == 0 && is_new == 0 && has_links == 1 {
+                known = " rustc-flags rustc-cdylib-link-arg rustc-link-arg rustc-link-arg-bins rustc-link-arg-tests rustc-link-arg-benches rustc-link-arg-examples error metadata "
+                if string.contains(known, " ${key} ") == 0 {
+                    slot = "meta"
+                    val = "${key}=${val}"
+                }
+            }
+            if string.length(slot) > 0 {
+                l, _ = map.get(r, slot)
+                _a = list.add(l, string.concat(val, ""))
+            }
+        }
+        i = i + 1
+    }
+    string.array_free(lines)
+    return r
+}
+
+// build_script_cmd — compile a build script as a host bin, as Cargo does
+// (`--crate-name build_script_build`, no debuginfo). Pure.
+build_script_cmd(rustc: string, edition: string, src: string, out_dir: string, meta: string, features: string, externs: ptr, ldirs: ptr, cap: string) {
+    c = "${_sq(rustc)} --crate-name build_script_build --edition=${edition} ${_sq(src)} --crate-type bin --emit=dep-info,link -C embed-bitcode=no"
+    c = string.concat(c, _feature_args(features))
+    c = string.concat(c, " -C metadata=${meta} --out-dir ${_sq(out_dir)}")
+    j = 0
+    while j < list.size(ldirs) {
+        d, _ = list.get_string(ldirs, j)
+        c = string.concat(c, string.concat(" -L ", _sq(string.concat("dependency=", d))))
+        j = j + 1
+    }
+    k = 0
+    while k < list.size(externs) {
+        e, _ = list.get_string(externs, k)
+        c = string.concat(c, " --extern ${_sq(e)}")
+        k = k + 1
+    }
+    if string.length(cap) > 0 { c = string.concat(c, " --cap-lints ${cap}") }
+    return c
+}
+
+// _feature_args(features) — ` --cfg 'feature="x"'` for each of a csv.
+_feature_args(features: string) {
+    c = ""
+    if string.length(features) == 0 { return c }
+    fs_ = string.split(features, ",")
+    fn = string.array_size(fs_)
+    fi = 0
+    while fi < fn {
+        f = string.trim(string.array_get(fs_, fi))
+        if string.length(f) > 0 {
+            fv = string.concat(string.concat("feature=\"", f), "\"")
+            c = string.concat(c, string.concat(" --cfg ", _sq(fv)))
+        }
+        fi = fi + 1
+    }
+    string.array_free(fs_)
+    return c
+}
+
+// check_cfg_args(declared) — Cargo's own --check-cfg pair: docsrs and test,
+// and the feature names the package declares. Pure.
+check_cfg_args(declared: string) {
+    vals = ""
+    if string.length(declared) > 0 {
+        fs_ = string.split(declared, ",")
+        fn = string.array_size(fs_)
+        fi = 0
+        while fi < fn {
+            f = string.trim(string.array_get(fs_, fi))
+            if string.length(f) > 0 {
+                if string.length(vals) > 0 { vals = string.concat(vals, ", ") }
+                vals = string.concat(vals, "\"${f}\"")
+            }
+            fi = fi + 1
+        }
+        string.array_free(fs_)
+    }
+    return " --check-cfg ${_sq("cfg(docsrs,test)")} --check-cfg ${_sq("cfg(feature, values(${vals}))")}"
+}
+
+// rustc_tier2_args(bs, native, cap, declared) — what a crate's rustc gets
+// beyond rustc_cmd: Cargo's --check-cfg pair (when the declared features are
+// known, or a build script declares cfgs of its own), its build script's
+// cfgs, check-cfgs, link libs and link search paths, the link search paths
+// of every crate it is built on, and --cap-lints. bs is a bs_output map (or
+// null); native a list of "kind=path" or "path"; declared a csv, or "-" for
+// unknown. Pure.
+rustc_tier2_args(bs: ptr, native: ptr, cap: string, declared: string) {
+    c = ""
+    has_checks = 0
+    if bs != null {
+        kl0, _ = map.get(bs, "check_cfg")
+        if list.size(kl0) > 0 { has_checks = 1 }
+    }
+    if string.equals(declared, "-") == 0 || has_checks == 1 {
+        d = declared
+        if string.equals(d, "-") == 1 { d = "" }
+        c = string.concat(c, check_cfg_args(d))
+    }
+    if bs != null {
+        cl, _ = map.get(bs, "cfg")
+        i = 0
+        while i < list.size(cl) {
+            v, _ = list.get_string(cl, i)
+            c = string.concat(c, " --cfg ${_sq(v)}")
+            i = i + 1
+        }
+        kl, _ = map.get(bs, "check_cfg")
+        i = 0
+        while i < list.size(kl) {
+            v, _ = list.get_string(kl, i)
+            c = string.concat(c, " --check-cfg ${_sq(v)}")
+            i = i + 1
+        }
+        ll, _ = map.get(bs, "link_lib")
+        i = 0
+        while i < list.size(ll) {
+            v, _ = list.get_string(ll, i)
+            c = string.concat(c, " -l ${_sq(v)}")
+            i = i + 1
+        }
+    }
+    i = 0
+    while i < list.size(native) {
+        v, _ = list.get_string(native, i)
+        c = string.concat(c, " -L ${_sq(v)}")
+        i = i + 1
+    }
+    if string.length(cap) > 0 { c = string.concat(c, " --cap-lints ${cap}") }
+    return c
+}
+
+// pkg_env(name, ver, manifest_dir, crate_name) — the CARGO_* a crate's
+// rustc (and its build script) sees from Cargo. Pure.
+pkg_env(name: string, ver: string, manifest_dir: string, crate_name: string) {
+    core = ver
+    pre = ""
+    dash = string.index_of(ver, "-")
+    if dash >= 0 {
+        core = string.substring(ver, 0, dash)
+        pre = string.substring(ver, dash + 1, string.length(ver))
+    }
+    ma = "0"
+    mi = "0"
+    pa = "0"
+    ps = string.split(core, ".")
+    pn = string.array_size(ps)
+    if pn > 0 { ma = string.array_get(ps, 0) }
+    if pn > 1 { mi = string.array_get(ps, 1) }
+    if pn > 2 { pa = string.array_get(ps, 2) }
+    l = list.new()
+    _a1 = list.add(l, "CARGO_MANIFEST_DIR=${manifest_dir}")
+    _a2 = list.add(l, "CARGO_MANIFEST_PATH=${manifest_dir}/Cargo.toml")
+    _a3 = list.add(l, "CARGO_PKG_NAME=${name}")
+    _a4 = list.add(l, "CARGO_PKG_VERSION=${ver}")
+    _a5 = list.add(l, "CARGO_PKG_VERSION_MAJOR=${ma}")
+    _a6 = list.add(l, "CARGO_PKG_VERSION_MINOR=${mi}")
+    _a7 = list.add(l, "CARGO_PKG_VERSION_PATCH=${pa}")
+    _a8 = list.add(l, "CARGO_PKG_VERSION_PRE=${pre}")
+    string.array_free(ps)
+    rest = string.split("AUTHORS DESCRIPTION HOMEPAGE REPOSITORY LICENSE LICENSE_FILE README RUST_VERSION", " ")
+    rn = string.array_size(rest)
+    ri = 0
+    while ri < rn {
+        _ar = list.add(l, "CARGO_PKG_${string.array_get(rest, ri)}=")
+        ri = ri + 1
+    }
+    string.array_free(rest)
+    _a9 = list.add(l, "CARGO_CRATE_NAME=${crate_name}")
+    return l
+}
+
+// _crate_source(name, ver, sha, token) — the unpacked package of a pinned
+// .crate: aeb's cache, else Cargo's download cache, else static.crates.io,
+// checked against sha (fail-closed). "" when none is there or none matches.
+// token keeps two units of one crate (host and target, built at once) out of
+// each other's staging; the unpacked dir appears in one move, marker inside.
+_crate_source(name: string, ver: string, sha: string, token: string) {
+    home = os.getenv("HOME")
+    root = "${home}/.cache/aeb/crates"
+    short = sha
+    if string.length(sha) > 16 { short = string.substring(sha, 0, 16) }
+    dir = "${root}/${name}-${ver}-${short}"
+    if _unpacked_is(dir, sha) == 1 { return dir }
+    _mk = bldr._sh("mkdir -p '${root}'")
+    blob = "${root}/${sha}.crate"
+    if file.exists(blob) == 0 {
+        tmp = "${root}/.tmp-${sha}-${token}.crate"
+        _rm = fs.remove_tree(tmp)
+        got = 0
+        chome = os.getenv("CARGO_HOME")
+        if string.length(chome) == 0 { chome = "${home}/.cargo" }
+        found, _fe = bldr._sh_capture("ls '${chome}'/registry/cache/*/'${name}-${ver}.crate' 2>/dev/null | head -n 1")
+        found = string.trim(found)
+        if string.length(found) > 0 && file.exists(found) == 1 {
+            if bldr._sh("cp '${found}' '${tmp}'") == 0 { got = 1 }
+        }
+        if got == 0 {
+            if bldr._sh("curl -fsSL '${crates_io_url(name, ver)}' -o '${tmp}' 2>/dev/null") == 0 { got = 1 }
+        }
+        if got == 0 { return "" }
+        actual, _es = cryptography.sha256_file(tmp)
+        if string.equals(actual, sha) == 0 {
+            println("rust: ${name}-${ver}.crate does not match its sha256 (${actual}, pinned ${sha})")
+            _rm2 = fs.remove_tree(tmp)
+            return ""
+        }
+        if bldr._sh("mv -f '${tmp}' '${blob}'") != 0 { return "" }
+    }
+    stage = "${root}/.tmp-${name}-${ver}-${short}-${token}"
+    _rs = fs.remove_tree(stage)
+    _ms = bldr._sh("mkdir -p '${stage}'")
+    if bldr._sh("tar -xzf '${blob}' -C '${stage}'") != 0 { return "" }
+    _w = io.write_file("${stage}/${name}-${ver}/.aeb-unpacked", "${sha}\n")
+    if bldr._sh("mv '${stage}/${name}-${ver}' '${dir}' 2>/dev/null") != 0 {
+        // another unit got there first, or an earlier run died half way
+        if _unpacked_is(dir, sha) == 0 {
+            _rd = fs.remove_tree(dir)
+            _mv = bldr._sh("mv '${stage}/${name}-${ver}' '${dir}' 2>/dev/null")
+        }
+    }
+    _rs2 = fs.remove_tree(stage)
+    if _unpacked_is(dir, sha) == 0 { return "" }
+    return dir
+}
+
+// _unpacked_is(dir, sha) — dir holds the package unpacked from the .crate
+// with exactly this sha256 (its marker names it), not merely one whose hash
+// starts the same.
+_unpacked_is(dir: string, sha: string) {
+    m, err = io.read_file("${dir}/.aeb-unpacked")
+    if string.length(err) > 0 { return 0 }
+    return string.equals(string.trim(m), sha)
+}
+
+// _host_triple() — rustc's host, for TARGET and HOST.
+_host_triple() {
+    raw, _e = bldr._sh_capture("rustc -vV 2>/dev/null")
+    lines = string.split(raw, "\n")
+    n = string.array_size(lines)
+    out = ""
+    i = 0
+    while i < n {
+        l = string.trim(string.array_get(lines, i))
+        if string.starts_with(l, "host: ") == 1 { out = string.substring(l, 6, string.length(l)) }
+        i = i + 1
+    }
+    string.array_free(lines)
+    return out
+}
+
+// _in_list(l, s) — 1 when s is in the list of strings.
+_in_list(l: ptr, s: string) {
+    i = 0
+    while i < list.size(l) {
+        v, _ = list.get_string(l, i)
+        if string.equals(v, s) == 1 { return 1 }
+        i = i + 1
+    }
+    return 0
+}
+
+// _dep_matches(listed, dep) — a for_build_script(...) path names this dep.
+_dep_matches(listed: ptr, dp: string) {
+    if listed == null { return 0 }
+    dm = bldr._strip_lang(dp)
+    i = 0
+    while i < list.size(listed) {
+        v, _ = list.get_string(listed, i)
+        if string.equals(v, dp) == 1 || string.equals(bldr._strip_lang(v), dm) == 1 { return 1 }
+        i = i + 1
+    }
+    return 0
+}
+
+// _rename(renames, ext) — "name=path" with name replaced by its alias.
+_rename(renames: ptr, ext: string) {
+    if renames == null { return ext }
+    eq = string.index_of(ext, "=")
+    if eq <= 0 { return ext }
+    nm = string.substring(ext, 0, eq)
+    i = 0
+    while i < list.size(renames) {
+        r, _ = list.get_string(renames, i)
+        req = string.index_of(r, "=")
+        if req > 0 && string.equals(string.substring(r, 0, req), nm) == 1 {
+            return string.concat(string.substring(r, req + 1, string.length(r)), string.substring(ext, eq, string.length(ext)))
+        }
+        i = i + 1
+    }
+    return ext
+}
+
+// _rustc_deps(ctx, b) — this node's deps, split the way Cargo splits them:
+// returns a map of lists: "externs"/"ldirs" for the crate, "bs_externs"/
+// "bs_ldirs" for its build script, "native" (link search paths of every
+// crate below, transitive), "dep_env" (DEP_<LINKS>_<KEY>=V from direct deps).
+_rustc_deps(ctx: ptr, b: ptr) {
+    r = map.new()
+    externs = list.new()
+    ldirs = list.new()
+    bsx = list.new()
+    bsl = list.new()
+    native = list.new()
+    dep_env = list.new()
+    bs_deps = null
+    bs_too = null
+    renames = null
+    if b != null {
+        if map.has(b, "bs_deps") == 1 { bs_deps, _ = map.get(b, "bs_deps") }
+        if map.has(b, "bs_deps_too") == 1 { bs_too, _ = map.get(b, "bs_deps_too") }
+        if map.has(b, "dep_renames") == 1 { renames, _ = map.get(b, "dep_renames") }
+    }
+    deps, _ = map.get(ctx, "deps")
+    n = list.size(deps)
+    i = 0
+    while i < n {
+        dp, _ = list.get_string(deps, i)
+        dm = bldr._strip_lang(dp)
+        for_bs = _dep_matches(bs_deps, dp)
+        too = _dep_matches(bs_too, dp)
+        ext = string.trim(bldr._read_dep_artifact(ctx, dm, "rust_crate"))
+        if string.length(ext) > 0 {
+            ext = _rename(renames, ext)
+            if for_bs == 1 || too == 1 { _a = list.add(bsx, ext) }
+            if for_bs == 0 { _a2 = list.add(externs, ext) }
+        }
+        dirs = bldr._read_dep_artifact(ctx, dm, "rust_dep_dirs_including_transitive")
+        dl = string.split(dirs, "\n")
+        dn = string.array_size(dl)
+        di = 0
+        while di < dn {
+            d = string.trim(string.array_get(dl, di))
+            if string.length(d) > 0 {
+                if for_bs == 1 || too == 1 {
+                    if _in_list(bsl, d) == 0 { _b = list.add(bsl, d) }
+                }
+                if for_bs == 0 {
+                    if _in_list(ldirs, d) == 0 { _b2 = list.add(ldirs, d) }
+                }
+            }
+            di = di + 1
+        }
+        string.array_free(dl)
+        if for_bs == 0 {
+            nat = bldr._read_dep_artifact(ctx, dm, "rust_native_search_including_transitive")
+            nl = string.split(nat, "\n")
+            nn = string.array_size(nl)
+            ni = 0
+            while ni < nn {
+                v = string.trim(string.array_get(nl, ni))
+                if string.length(v) > 0 && _in_list(native, v) == 0 { _c = list.add(native, v) }
+                ni = ni + 1
+            }
+            string.array_free(nl)
+            de = bldr._read_dep_artifact(ctx, dm, "rust_links_metadata")
+            el = string.split(de, "\n")
+            en = string.array_size(el)
+            ei = 0
+            while ei < en {
+                v2 = string.trim(string.array_get(el, ei))
+                if string.length(v2) > 0 { _d = list.add(dep_env, v2) }
+                ei = ei + 1
+            }
+            string.array_free(el)
+        }
+        i = i + 1
+    }
+    _m1 = map.put(r, "externs", externs)
+    _m2 = map.put(r, "ldirs", ldirs)
+    _m3 = map.put(r, "bs_externs", bsx)
+    _m4 = map.put(r, "bs_ldirs", bsl)
+    _m5 = map.put(r, "native", native)
+    _m6 = map.put(r, "dep_env", dep_env)
+    return r
+}
+
+// _bs_run_key(exe, envs, manifest_dir, prev, immutable) — when to run a
+// build script again: its binary, its environment, and what it named with
+// rerun-if-changed (files or directories under manifest_dir) and
+// rerun-if-env-changed; with nothing named, every file of the package
+// (or nothing more, for an immutable crates.io package). "" = run.
+_bs_run_key(exe: string, envs: string, manifest_dir: string, prev: ptr, immutable: int) {
+    parts = list.new()
+    h, herr = cache.hash_file(exe)
+    if string.length(herr) > 0 { return "" }
+    _p1 = list.add(parts, "exe ${h}")
+    _p2 = list.add(parts, "env ${envs}")
+    named = 0
+    if prev != null {
+        rf, _ = map.get(prev, "rerun_file")
+        i = 0
+        while i < list.size(rf) {
+            f, _ = list.get_string(rf, i)
+            named = 1
+            p = f
+            if string.starts_with(f, "/") == 0 { p = path.join(manifest_dir, f) }
+            listing, _le = bldr._sh_capture("find '${p}' -type f 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum 2>/dev/null")
+            _p3 = list.add(parts, "file ${p} ${listing}")
+            i = i + 1
+        }
+        re, _ = map.get(prev, "rerun_env")
+        j = 0
+        while j < list.size(re) {
+            e, _ = list.get_string(re, j)
+            named = 1
+            _p4 = list.add(parts, "envvar ${e}=${os.getenv(e)}")
+            j = j + 1
+        }
+    }
+    if named == 0 && immutable == 0 {
+        listing2, _le2 = bldr._sh_capture("find '${manifest_dir}' -type f -not -path '*/target/*' -not -path '*/.git/*' 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum 2>/dev/null")
+        _p5 = list.add(parts, "pkg ${listing2}")
+    }
+    k, kerr = cache.hash_inputs(parts)
+    if string.length(kerr) > 0 { return "" }
+    return k
+}
+
+// _run_build_script(ctx, b, deps, name, crate, ver, manifest_dir, edition,
+// features, target_dir, mod_dir) — compile and run this package's build
+// script (when it has one, and when it must run), returning its bs_output
+// map, or null with no build script. Sets "bs_failed" on ctx on failure.
+_run_build_script(ctx: ptr, b: ptr, deps: ptr, pkg: string, crate: string, ver: string, manifest_dir: string, edition: string, features: string, target_dir: string, mod_dir: string) {
+    if b == null { return null }
+    if map.has(b, "build_script") == 0 { return null }
+    rel, _ = map.get_string(b, "build_script")
+    src = path.join(manifest_dir, rel)
+    cap = ""
+    if map.has(b, "cap_lints") == 1 { cap, _ = map.get_string(b, "cap_lints") }
+    links_key = ""
+    if map.has(b, "links") == 1 { links_key, _ = map.get_string(b, "links") }
+    bdir = path.join(target_dir, "build-script")
+    out_dir = path.join(target_dir, "out")
+    bldr._mkdirs(bdir)
+    bldr._mkdirs(out_dir)
+    bsx, _ = map.get(deps, "bs_externs")
+    bsl, _ = map.get(deps, "bs_ldirs")
+    meta_h, _mh = cache.hash_inputs(list_of1(string.concat(mod_dir, "#build-script")))
+    cmd = build_script_cmd("rustc", edition, src, bdir, string.substring(meta_h, 0, 16), features, bsx, bsl, cap)
+    exe = path.join(bdir, "build_script_build")
+    dfile = path.join(bdir, "build_script_build.d")
+    keyf = path.join(bdir, ".rustc.key")
+    key_now = ""
+    if file.exists(exe) == 1 { key_now = _rustc_key(cmd, dfile, bsx) }
+    stored, _se = io.read_file(keyf)
+    if string.length(key_now) == 0 || string.equals(string.trim(stored), key_now) == 0 {
+        if file.exists(keyf) == 1 { fs.unlink(keyf) }
+        println("${mod_dir}: rustc build-script ${pkg}")
+        if bldr._sh(cmd) != 0 {
+            println("${mod_dir}: build script of ${pkg} did not compile")
+            _f = map.put(ctx, "bs_failed", "1")
+            return null
+        }
+        k2 = _rustc_key(cmd, dfile, bsx)
+        if string.length(k2) > 0 { _wk = io.write_file(keyf, string.concat(k2, "\n")) }
+    }
+    // the environment Cargo gives a build script
+    envs = pkg_env(pkg, ver, manifest_dir, crate)
+    triple = _host_triple()
+    nproc, _np = bldr._sh_capture("nproc 2>/dev/null || echo 1")
+    _e1 = list.add(envs, "OUT_DIR=${out_dir}")
+    _e2 = list.add(envs, "TARGET=${triple}")
+    _e3 = list.add(envs, "HOST=${triple}")
+    _e4 = list.add(envs, "NUM_JOBS=${string.trim(nproc)}")
+    _e5 = list.add(envs, "OPT_LEVEL=0")
+    _e6 = list.add(envs, "PROFILE=debug")
+    host_unit = 0
+    if map.has(b, "unit") == 1 {
+        uu, _ = map.get_string(b, "unit")
+        if string.equals(uu, "host") == 1 { host_unit = 1 }
+    }
+    if host_unit == 1 { _e7 = list.add(envs, "DEBUG=false") } else { _e7b = list.add(envs, "DEBUG=true") }
+    _e8 = list.add(envs, "RUSTC=rustc")
+    _e9 = list.add(envs, "RUSTDOC=rustdoc")
+    _e10 = list.add(envs, "CARGO_ENCODED_RUSTFLAGS=")
+    if string.length(links_key) > 0 { _e11 = list.add(envs, "CARGO_MANIFEST_LINKS=${links_key}") }
+    if string.length(features) > 0 {
+        fl = string.split(features, ",")
+        fn = string.array_size(fl)
+        fi = 0
+        while fi < fn {
+            f = string.trim(string.array_get(fl, fi))
+            if string.length(f) > 0 {
+                _ef = list.add(envs, "CARGO_FEATURE_${string.to_upper(string.replace_all(f, "-", "_"))}=1")
+            }
+            fi = fi + 1
+        }
+        string.array_free(fl)
+    }
+    _e12 = list.add(envs, "CARGO_CFG_FEATURE=${features}")
+    pc, _pce = bldr._sh_capture("rustc --print cfg 2>/dev/null")
+    ce = cfg_env(pc)
+    ci = 0
+    while ci < list.size(ce) {
+        cv, _ = list.get_string(ce, ci)
+        _ec = list.add(envs, cv)
+        ci = ci + 1
+    }
+    de, _ = map.get(deps, "dep_env")
+    di = 0
+    while di < list.size(de) {
+        dv, _ = list.get_string(de, di)
+        _ed = list.add(envs, dv)
+        di = di + 1
+    }
+    prefix = env_prefix(envs)
+    out_file = path.join(bdir, "output")
+    run_keyf = path.join(bdir, ".run.key")
+    immutable = map.has(b, "crates_io_sha256")
+    prev = null
+    if file.exists(out_file) == 1 {
+        pt, _pe = io.read_file(out_file)
+        has_links = 0
+        if string.length(links_key) > 0 { has_links = 1 }
+        prev = bs_output(pt, has_links)
+    }
+    rk_now = ""
+    if prev != null { rk_now = _bs_run_key(exe, prefix, manifest_dir, prev, immutable) }
+    stored_rk, _sr = io.read_file(run_keyf)
+    if string.length(rk_now) == 0 || string.equals(string.trim(stored_rk), rk_now) == 0 {
+        if file.exists(run_keyf) == 1 { fs.unlink(run_keyf) }
+        println("${mod_dir}: running the build script of ${pkg}")
+        errf = path.join(bdir, "stderr")
+        rc = bldr._sh("cd ${_sq(manifest_dir)} && ${prefix}${_sq(exe)} > ${_sq(out_file)} 2> ${_sq(errf)}")
+        if rc != 0 {
+            et, _ee = io.read_file(errf)
+            println("${mod_dir}: the build script of ${pkg} failed (exit ${rc})")
+            println(et)
+            _f2 = map.put(ctx, "bs_failed", "1")
+            return null
+        }
+        pt2, _pe2 = io.read_file(out_file)
+        hl = 0
+        if string.length(links_key) > 0 { hl = 1 }
+        prev = bs_output(pt2, hl)
+        rk2 = _bs_run_key(exe, prefix, manifest_dir, prev, immutable)
+        if string.length(rk2) > 0 { _wr = io.write_file(run_keyf, string.concat(rk2, "\n")) }
+    }
+    wl, _ = map.get(prev, "warning")
+    wi = 0
+    while wi < list.size(wl) {
+        w, _ = list.get_string(wl, wi)
+        println("${mod_dir}: warning: ${w}")
+        wi = wi + 1
+    }
+    return prev
+}
+
+// _tier2(ctx, b, test) — everything Tier 2 adds around one crate's rustc:
+// the source directory (a pinned crates.io package, or the module), the
+// build script's result, the environment, and the extra arguments. Returns
+// a map: "manifest_dir", "root_src", "deps" (_rustc_deps), "bs" (or null),
+// "env" (the sh prefix), "extra" (rustc_tier2_args), "host" (1/0),
+// "error" ("" when fine).
+_tier2(ctx: ptr, b: ptr, name: string, edition: string, root_src: string, features: string, target_dir: string, mod_dir: string) {
+    r = map.new()
+    _e0 = map.put(r, "error", "")
+    manifest_dir = bldr._get(ctx, "source_dir")
+    pkg = name
+    ver = "0.0.0"
+    if b != null {
+        if map.has(b, "version") == 1 { ver, _ = map.get_string(b, "version") }
+        if map.has(b, "crates_io_sha256") == 1 {
+            cn, _ = map.get_string(b, "crates_io_name")
+            cv, _ = map.get_string(b, "crates_io_version")
+            cs, _ = map.get_string(b, "crates_io_sha256")
+            pkg = cn
+            ver = cv
+            tk, _tke = cache.hash_inputs(list_of1(target_dir))
+            src = _crate_source(cn, cv, cs, string.substring(tk, 0, 12))
+            if string.length(src) == 0 {
+                _e1 = map.put(r, "error", "${cn} ${cv}: no .crate matching its sha256 (not in ~/.cache/aeb/crates or Cargo's cache, and not fetched from crates.io)")
+                return r
+            }
+            manifest_dir = src
+            rel = "src/lib.rs"
+            if map.has(b, "crate_root") == 1 { rel, _ = map.get_string(b, "crate_root") }
+            root_src = path.join(src, rel)
+        }
+    }
+    _m1 = map.put(r, "manifest_dir", manifest_dir)
+    _m2 = map.put(r, "root_src", root_src)
+    deps = _rustc_deps(ctx, b)
+    _m3 = map.put(r, "deps", deps)
+    bs = _run_build_script(ctx, b, deps, pkg, name, ver, manifest_dir, edition, features, target_dir, mod_dir)
+    if map.has(ctx, "bs_failed") == 1 {
+        _e2 = map.put(r, "error", "build script FAILED")
+        return r
+    }
+    has_bs = 0
+    if bs != null {
+        _m4 = map.put(r, "bs", bs)
+        has_bs = 1
+    }
+    envs = pkg_env(pkg, ver, manifest_dir, name)
+    if bs != null {
+        _o = list.add(envs, "OUT_DIR=${path.join(target_dir, "out")}")
+        el, _ = map.get(bs, "env")
+        ei = 0
+        while ei < list.size(el) {
+            ev, _ = list.get_string(el, ei)
+            _oe = list.add(envs, ev)
+            ei = ei + 1
+        }
+    }
+    _m5 = map.put(r, "env", env_prefix(envs))
+    cap = ""
+    host = 0
+    if b != null {
+        if map.has(b, "cap_lints") == 1 { cap, _ = map.get_string(b, "cap_lints") }
+        if map.has(b, "unit") == 1 {
+            u, _ = map.get_string(b, "unit")
+            if string.equals(u, "host") == 1 { host = 1 }
+        }
+    }
+    hs = "0"
+    if host == 1 { hs = "1" }
+    _m6 = map.put(r, "host", hs)
+    // this crate's own link search paths, then those of the crates below it
+    native = list.new()
+    if bs != null {
+        ls, _ = map.get(bs, "link_search")
+        li = 0
+        while li < list.size(ls) {
+            lv, _ = list.get_string(ls, li)
+            if _in_list(native, lv) == 0 { _n = list.add(native, lv) }
+            li = li + 1
+        }
+    }
+    dn, _ = map.get(deps, "native")
+    di = 0
+    while di < list.size(dn) {
+        dv, _ = list.get_string(dn, di)
+        if _in_list(native, dv) == 0 { _n2 = list.add(native, dv) }
+        di = di + 1
+    }
+    _m7 = map.put(r, "native", native)
+    declared = "-"
+    if b != null {
+        if map.has(b, "declared_features") == 1 { declared, _ = map.get_string(b, "declared_features") }
+        if string.equals(declared, "-") == 1 && has_bs == 1 { declared = features }
+    }
+    _m8 = map.put(r, "extra", rustc_tier2_args(bs, native, cap, declared))
+    return r
+}
+
+// _publish_tier2(ctx, t2, b) — what dependents need from Tier 2: the link
+// search paths (transitive) and, for a package with `links`, its build
+// script's metadata as DEP_<LINKS>_<KEY>.
+_publish_tier2(ctx: ptr, t2: ptr, b: ptr) {
+    native, _ = map.get(t2, "native")
+    txt = ""
+    i = 0
+    while i < list.size(native) {
+        v, _ = list.get_string(native, i)
+        txt = string.concat(txt, string.concat(v, "\n"))
+        i = i + 1
+    }
+    bldr._write_artifact(ctx, "rust_native_search_including_transitive", txt)
+    meta_txt = ""
+    if map.has(t2, "bs") == 1 && b != null && map.has(b, "links") == 1 {
+        bs, _ = map.get(t2, "bs")
+        lk, _ = map.get_string(b, "links")
+        up = string.to_upper(string.replace_all(lk, "-", "_"))
+        ml, _ = map.get(bs, "meta")
+        j = 0
+        while j < list.size(ml) {
+            m, _ = list.get_string(ml, j)
+            eq = string.index_of(m, "=")
+            if eq > 0 {
+                mk = string.to_upper(string.replace_all(string.substring(m, 0, eq), "-", "_"))
+                meta_txt = string.concat(meta_txt, "DEP_${up}_${mk}=${string.substring(m, eq + 1, string.length(m))}\n")
+            }
+            j = j + 1
+        }
+    }
+    bldr._write_artifact(ctx, "rust_links_metadata", meta_txt)
+}
+
+// _tier2_cmd(t2, cmd) — rustc_cmd's command with Tier 2's environment in
+// front and its arguments behind; a host unit drops -C debuginfo=2.
+_tier2_cmd(t2: ptr, cmd: string) {
+    h, _ = map.get_string(t2, "host")
+    if string.equals(h, "1") == 1 { cmd = string.replace_all(cmd, " -C debuginfo=2", "") }
+    env, _ = map.get_string(t2, "env")
+    extra, _ = map.get_string(t2, "extra")
+    return string.concat(string.concat(env, cmd), extra)
+}
+
 // rust.rustc() — compile this node's crate with rustc. See the section header.
 builder rustc(): int {
     ctx = builder_context()
@@ -2148,19 +3029,30 @@ builder rustc(): int {
     target_dir = bldr._get(ctx, "target_dir")
     mod_dir = bldr._get(ctx, "module_dir")
     bldr._mkdirs(target_dir)
-    name, edition, ctype, root_src, release, cfgs, features = _rustc_opts(ctx, _builder, 0)
+    name, edition, ctype, root_src0, release, cfgs, features = _rustc_opts(ctx, _builder, 0)
     _w = bldr._setter_word("rust.crate_type", ctype, "lib|rlib|proc-macro|cdylib|bin")
+    t2 = _tier2(ctx, _builder, name, edition, root_src0, features, target_dir, mod_dir)
+    t2err, _ = map.get_string(t2, "error")
+    if string.length(t2err) > 0 {
+        println("${mod_dir}: rustc: ${t2err}")
+        bldr.fail(ctx, "rustc: ${t2err}")
+        return 1
+    }
+    root_src, _ = map.get_string(t2, "root_src")
     if file.exists(root_src) == 0 {
         println("${mod_dir}: rustc: crate root ${root_src} not found (set crate_root(...))")
         bldr.fail(ctx, "rustc: crate root not found")
         return 1
     }
-    externs, ldirs = _rustc_dep_args(ctx)
+    deps, _ = map.get(t2, "deps")
+    externs, _ = map.get(deps, "externs")
+    ldirs, _ = map.get(deps, "ldirs")
     out_file = path.join(target_dir, _rustc_out_name(name, ctype))
     meta = bldr._get(ctx, "module_dir")
     meta_h, _mh = cache.hash_inputs(list_of1(meta))
     meta_s = string.substring(meta_h, 0, 16)
     cmd = rustc_cmd("rustc", name, edition, ctype, root_src, target_dir, out_file, meta_s, release, cfgs, features, externs, ldirs, 0)
+    cmd = _tier2_cmd(t2, cmd)
     dfile = path.join(target_dir, "${name}.d")
     keyf = path.join(target_dir, ".rustc.key")
     key_now = ""
@@ -2190,6 +3082,7 @@ builder rustc(): int {
         li = li + 1
     }
     bldr._write_artifact(ctx, "rust_dep_dirs_including_transitive", dirs)
+    _publish_tier2(ctx, t2, _builder)
     if string.equals(ctype, "bin") == 1 {
         bldr._write_artifact(ctx, "rust_binary", out_file)
     } else if string.equals(ctype, "cdylib") == 1 {
@@ -2215,15 +3108,27 @@ builder rustc_test(): int {
     target_dir = bldr._get(ctx, "target_dir")
     mod_dir = bldr._get(ctx, "module_dir")
     bldr._mkdirs(target_dir)
-    name, edition, ctype, root_src, release, cfgs, features = _rustc_opts(ctx, _builder, 1)
+    name, edition, ctype, root_src0, release, cfgs, features = _rustc_opts(ctx, _builder, 1)
+    t2 = _tier2(ctx, _builder, name, edition, root_src0, features, target_dir, mod_dir)
+    t2err, _ = map.get_string(t2, "error")
+    if string.length(t2err) > 0 {
+        bldr._record_test_result(ctx, 0, 1)
+        println("${mod_dir}: rustc_test: ${t2err}")
+        bldr.fail(ctx, "rustc_test: ${t2err}")
+        return 1
+    }
+    root_src, _ = map.get_string(t2, "root_src")
     if file.exists(root_src) == 0 {
         println("${mod_dir}: rustc_test: crate root ${root_src} not found (set crate_root(...))")
         bldr.fail(ctx, "rustc_test: crate root not found")
         return 1
     }
-    externs, ldirs = _rustc_dep_args(ctx)
+    deps, _ = map.get(t2, "deps")
+    externs, _ = map.get(deps, "externs")
+    ldirs, _ = map.get(deps, "ldirs")
     test_bin = path.join(target_dir, "${name}-test")
     cmd = rustc_cmd("rustc", name, edition, ctype, root_src, target_dir, test_bin, "test", release, cfgs, features, externs, ldirs, 1)
+    cmd = _tier2_cmd(t2, cmd)
     println("${mod_dir}: rustc --test ${name}")
     rc = bldr._sh(cmd)
     if rc != 0 {

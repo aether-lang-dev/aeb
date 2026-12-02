@@ -33,6 +33,7 @@ The ways to invoke aeb — one row each:
 | `aeb --list` | List the nodes here and their canonical labels. |
 | `aeb --watch [target]` | Rebuild on source change (inotify / fswatch). |
 | `aeb gcheckout <target>` | Sparse-checkout only the modules a target needs. |
+| `aeb cargo add <crate>[@<req>][+<feature>]...` | Resolve crates.io crates once (with Cargo) and write a sha256-pinned build file per crate under `third_party/rust`; builds then need only rustc. |
 | `aeb --sandbox` / `aeb --vet` | Run contained (deny-by-default) / static supply-chain veto of the build tree. |
 | `aeb --prereqs <target>` / `--preflight <target>` | List a target's toolchain prerequisites / probe them against the host. |
 
@@ -49,7 +50,7 @@ the two in step.)
 | Cross-language FFI artifacts | ✓ JNI / cdylib / shared-lib handoff wired (Java→Rust, Java→Go, C#→Rust, Python→Rust, …). |
 | Local incremental cache | ✓ Content-addressed (sha256), whole-module. Wired into `aether`, `java`, `kotlin`, `scala`, `groovy`, `clojure` (only `compile` with `main_ns`), `maven`, `go`, `rust` (only the single cdylib), `dotnet` (not test projects) and `ts` (`ts.tsc` and `ts.tsc_files`, not `mocha`). The other SDKs (`c`, `cpp`, `zig`, `swift`, `nim`, `d`, `crystal`, `javascript`, `pnpm`, `jest`, `webpack`, `angular`, ...) do not use it; see the [ladder](docs/sdk-ladder.md). |
 | Affected-target detection | ✓ `aeb --since <ref>` builds only impacted targets; `--print-affected` lists them. |
-| Dependency resolution (transitive) | ◐ aeb's own resolver covers Maven only (`lib/maven` and `aeb mvn add`, on `aeb-resolve.jar`); the JVM SDKs use it. npm/pnpm, NuGet, Cargo and Python are delegated to `pnpm`/`npm`, `dotnet build` restore, `cargo` and `pip install`; `rust.crate_registry` only records an artifact. See the [ladder](docs/sdk-ladder.md). |
+| Dependency resolution (transitive) | ◐ aeb's own resolver covers Maven only (`lib/maven` and `aeb mvn add`, on `aeb-resolve.jar`); the JVM SDKs use it. Rust crates.io closures are resolved once by `cargo metadata` at `aeb cargo add` and then built by aeb with rustc. npm/pnpm, NuGet and Python are delegated to `pnpm`/`npm`, `dotnet build` restore and `pip install`. See the [ladder](docs/sdk-ladder.md). |
 | Build graph visualisation | ✓ `aeb --graph` (DOT / Mermaid). |
 | Build report / bottleneck | ✓ `aeb --report` (timing, critical path, cache) + `--report=<tier>` verbosity. |
 | Watch mode | ✓ `aeb --watch` (inotify / fswatch → narrowed rebuild). |
@@ -63,7 +64,7 @@ the two in step.)
 | Build telemetry | ◐ Per-module timing + cache in `[telemetry]`; standalone view + tiers done; file/web renderers TODO. |
 | Hermetic toolchains | ✗ Selects what's on `PATH`, never provisions (a deliberate divergence). |
 | Remote build cache | ◐ A shared filesystem store behind the local cache (`AEB_REMOTE_CACHE_URL=file:///…`: NFS, a CI volume); HTTP not wired yet. |
-| Lockfiles for reproducibility | ◐ Maven only: with `maven_nodes(...)` each artifact is a committed, sha256-pinned build file and `--locked` refuses anything new. Other ecosystems keep their own lockfiles. |
+| Lockfiles for reproducibility | ◐ Maven: with `maven_nodes(...)` each artifact is a committed, sha256-pinned build file and `--locked` refuses anything new. Rust: `aeb cargo add` writes each crate as a sha256-pinned build file (with the `Cargo.lock` it resolved from). Other ecosystems keep their own lockfiles. |
 | Artifact publishing | ✗ TODO — builds fat jars; no publish step yet. |
 | IDE / LSP integration | ✗ TODO — no `aeb-lsp` yet. |
 | Cross-compilation | ✗ TODO — roadmap. |
@@ -1546,6 +1547,11 @@ import rust
 dep("crates/util/.build.ae")
 rust.rustc() { crate_type("bin") }      // crate_root, edition, cfg, features
 rust.rustc_test()                       // rustc --test, run, count
+rust.rustc() { build_script("build.rs") }   // aeb runs it, as Cargo would
+// crates.io: `aeb cargo add serde@1+derive` resolves once (cargo metadata)
+// and writes third_party/rust/<name>/<ver>/.crate.ae per crate, pinned by
+// sha256; builds then need rustc only:
+dep("third_party/rust/serde/1.0.229/.crate.ae")
 // or hand a crate (and its crates.io deps) to Cargo:
 rust.cargo_project() { crate_name("…") edition("2021") crate_type("cdylib") }
 rust.cargo_workspace() { … }    // root-level workspace Cargo.toml

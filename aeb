@@ -677,6 +677,20 @@ if [[ "${1:-}" == "mvn" ]]; then
     exec "$MVN_BIN" "$AEB_HOME" "$@"
 fi
 
+# --- cargo: write a build file per crates.io crate unit, with its hash ---
+# Routes `aeb cargo add <crate>[@<req>][+<feature>]...` to tools/aeb-cargo
+# (see its header). Cargo resolves here; builds then run rustc without it.
+if [[ "${1:-}" == "cargo" ]]; then
+    CARGO_BIN="$AEB_HOME/tools/aeb-cargo"
+    aeb_tool "$CARGO_BIN" "$AEB_HOME/tools/aeb-cargo.ae" --lib "$AEB_HOME/tools"
+    if [[ ! -x "$CARGO_BIN" ]]; then
+        echo "aeb: could not build tools/aeb-cargo (run: $AETHER build $AEB_HOME/tools/aeb-cargo.ae)" >&2
+        exit 1
+    fi
+    shift
+    exec "$CARGO_BIN" "$AEB_HOME" "$@"
+fi
+
 # Note: the remote-aeb build agent is a SEPARATE binary `aeb-agent`
 # (installed at $PREFIX/bin/aeb-agent), NOT an `aeb agent` subcommand —
 # so a sysop probes "does this machine have the agent capability" by

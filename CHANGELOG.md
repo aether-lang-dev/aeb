@@ -66,6 +66,17 @@ authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
 
 ### Added
 
+- **Rust Tier 2: crates.io crates and build scripts, still rustc with no
+  Cargo at build time.** `aeb cargo add serde@1+derive itoa` has Cargo
+  resolve the closure once and writes one build file per crate (two for a
+  crate needed both by a proc-macro and by your code), each pinned by its
+  `.crate`'s sha256, under `third_party/rust`. A crate of yours uses one with
+  `dep("third_party/rust/serde/<version>/.crate.ae")`. Build scripts, the
+  crates' and your own (`rust.rustc() { build_script("build.rs") }`), are
+  compiled and run by aeb with the environment Cargo gives them, and what
+  they print (cfgs, env, link libraries and search paths) reaches rustc as
+  Cargo would pass it. A crate whose `.crate` does not match its hash is
+  refused.
 - **`rust.rustc()` / `rust.rustc_test()`: Rust without Cargo, one node per
   crate.** An in-tree crate (lib, proc-macro, cdylib or bin) is compiled by
   `rustc` directly, its `--extern` and `-L dependency=` arguments coming from
@@ -73,7 +84,7 @@ authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
   is published as a shared library for the JNI/ctypes handoff. `rustc_test()`
   builds the crate with `--test`, runs it and counts the results. A crate is
   not recompiled while rustc's own dep-info inputs and its dependencies are
-  unchanged. Crates from crates.io still go through `cargo_project()`.
+  unchanged. Crates from crates.io: `aeb cargo add` (above).
 - **`aeb explain <file>`**: a build file's type, what it says it is for, the
   builders it runs, any commands it runs itself, its deps and dependents, and
   the packages it resolves. **`aeb deps <file>`** and **`aeb rdeps <file>`**
