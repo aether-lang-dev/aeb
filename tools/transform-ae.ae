@@ -1,6 +1,14 @@
 // transform-ae — transforms a .build.ae/.tests.ae/.dist.ae for linking
 //
-// Usage: transform-ae <source> <func_name> <label> <output> <lib_dir> <aeb_home>
+// Usage: transform-ae <source> <func_name> <label> <output> <lib_dir> <aeb_home> [<line_name>]
+//
+// With <line_name> (aeb-link passes the node's repo-relative path when the
+// toolchain's aetherc takes `#line`), the output carries `#line N "<name>"`
+// directives after every line transform-ae inserted, so an error in the
+// user's line 5 is reported at <name>:5, not at a line of the generated copy
+// (aether docs/line-directive.md). Each step marks the lines it inserts with
+// a trailing LINE_INS / LINE_CONT comment; the last step turns the marks into
+// directives, or just strips them when there is no <line_name>.
 //
 // Transforms:
 // 1. Renames the entrypoint to func_name(s: ptr). The entrypoint may be
@@ -473,6 +481,8 @@ main() {
     out = aether_args_get(4)
     lib_dir = aether_args_get(5)
     aeb_home = aether_args_get(6)
+    line_name = ""
+    if argc >= 8 { line_name = aether_args_get(7) }
 
     // Retired-grammar guard: `build` is the PRE-REWORK module name; the DSL
     // rework renamed it to `bldr` and deliberately kept NO back-compat for the
@@ -533,7 +543,7 @@ main() {
     // `b = bldr.start()` to `b = bldr.begin(s, "label")` + the visited guard.
     sed_script = string.concat(sed_script, "s|b = bldr\\.start()|b = bldr.begin(s, \"")
     sed_script = string.concat(sed_script, label)
-    sed_script = string.concat(sed_script, "\")\\n    if b == 0 { return 0 }|\n")
+    sed_script = string.concat(sed_script, "\")\\n    if b == 0 { return 0 } //@aeb:ins|\n")
     sed_script = string.concat(sed_script, "s|dep(b, \"\\([^\"]*\\)/\\.[^\"/]*\\.ae\")|dep(b, \"\\1\")|g\n")
     // Shape A (b-free node grammar): the user writes `bldr.build() {`. Thread the
     // session `s` and the label into the wrapper call, exactly as the
@@ -596,7 +606,8 @@ main() {
     if string.length(extra) > 0 {
         body, berr = io.read_file(out)
         if berr == "" {
-            merged = string.concat(extra, string.concat("\n", body))
+            marked = string.concat(string.replace_all(extra, "\n", " //@aeb:ins\n"), " //@aeb:ins")
+            merged = string.concat(marked, string.concat("\n", body))
             werr2 = io.write_file(out, merged)
             if werr2 != "" {
                 println(string.concat("transform-ae: ", werr2))
@@ -639,6 +650,17 @@ main() {
         werr5 = io.write_file(out, _insert_seals(body5, seal_list))
         if werr5 != "" {
             println(string.concat("transform-ae: ", werr5))
+            exit(1)
+        }
+    }
+
+    // Step 6: point every line after an inserted one back at the user's file
+    // (`#line`), or strip the insertion marks when the toolchain cannot.
+    body6, rerr6 = io.read_file(out)
+    if rerr6 == "" {
+        werr6 = io.write_file(out, _line_map(body6, line_name))
+        if werr6 != "" {
+            println(string.concat("transform-ae: ", werr6))
             exit(1)
         }
     }
@@ -916,35 +938,97 @@ _bare_calls(text: string) {
     return out
 }
 
-// _is_fn_def(line) — 1 for a top-level function definition line: column 0,
-// an identifier then `(` with no space before it (so not `import x (..)`,
-// `extern f(..)`, `actor X {`), ending in `{`. The node entrypoint and every
-// helper beside it, whatever its name.
-_is_fn_def(l: string) {
-    if string.length(l) < 3 { return 0 }
-    if _is_ident_start_code(string.char_at(l, 0)) == 0 { return 0 }
-    pa = string.index_of(l, "(")
-    if pa < 1 { return 0 }
-    sp = string.index_of(l, " ")
-    if sp >= 0 && sp < pa { return 0 }
-    if string.ends_with(string.trim(l), "{") == 0 { return 0 }
-    return 1
+// _fn_def_brace(code) — for a top-level function definition line, the index
+// of the `{` that opens its body; -1 for any other line. `code` is the line
+// with strings, heredocs and comments blanked (_blank_non_code), so a line of
+// a heredoc or string is never taken for a definition. A definition starts at
+// column 0 with an identifier then `(`, no space before it (so not
+// `import x (..)`, `extern f(..)`, `actor X {`). The node entrypoint and
+// every helper beside it, whatever its name.
+_fn_def_brace(code: string) -> int {
+    if string.length(code) < 3 { return -1 }
+    if _is_ident_start_code(string.char_at(code, 0)) == 0 { return -1 }
+    pa = string.index_of(code, "(")
+    if pa < 1 { return -1 }
+    sp = string.index_of(code, " ")
+    if sp >= 0 && sp < pa { return -1 }
+    return string.index_of(code, "{")
 }
 
-// _insert_seals(text, seal_list) — after every top-level function
-// definition line, insert `    seal except <seal_list>`.
+// _insert_seals(text, seal_list) — open every top-level function body with
+// `    seal except <seal_list>`. Usually the definition line ends with its
+// `{` and the seal goes on the next line. A one-line node
+// (`aeb(cap) { bldr.build() { ... } }`) is split after its `{`, and the rest
+// of the line, which continues that source line, follows the seal.
 _insert_seals(text: string, seal_list: string) {
     lines = string.split(text, "\n")
+    codes = string.split(_blank_non_code(text), "\n")
     n = string.array_size(lines)
+    nc = string.array_size(codes)
     sb = strbuilder.new(string.length(text) + 256)
     i = 0
     while i < n {
         l = string.array_get(lines, i)
-        strbuilder.append(sb, l)
-        if i < n - 1 { strbuilder.append(sb, "\n") }
-        if _is_fn_def(l) == 1 {
-            strbuilder.append(sb, "    seal except ${seal_list}\n")
+        br = -1
+        if i < nc { br = _fn_def_brace(string.array_get(codes, i)) }
+        if br < 0 {
+            strbuilder.append(sb, l)
+        } else {
+            rest = string.substring(l, br + 1, string.length(l))
+            strbuilder.append(sb, string.substring(l, 0, br + 1))
+            if string.length(string.trim(rest)) == 0 {
+                strbuilder.append(sb, "\n    seal except ${seal_list} //@aeb:ins")
+            } else {
+                strbuilder.append(sb, "\n    seal except ${seal_list} //@aeb:cont\n")
+                strbuilder.append(sb, rest)
+            }
         }
+        if i < n - 1 { strbuilder.append(sb, "\n") }
+        i = i + 1
+    }
+    string.array_free(lines)
+    string.array_free(codes)
+    return strbuilder.finish(sb)
+}
+
+// _line_map(text, name) — turn the marks the earlier steps left on the lines
+// they inserted into `#line` directives naming the user's own file, or, with
+// no name, just strip the marks. A line marked ` //@aeb:ins` was inserted;
+// the next unmarked line is the next line of the source. ` //@aeb:cont` was
+// inserted in the middle of a source line; the next unmarked line is the
+// rest of that same line. A directive goes before the first source line too,
+// so even an error above the first insertion names the user's file.
+_line_map(text: string, name: string) -> string {
+    lines = string.split(text, "\n")
+    n = string.array_size(lines)
+    sb = strbuilder.new(string.length(text) + 1024)
+    qname = string.replace_all(string.replace_all(name, "\\", "\\\\"), "\"", "\\\"")
+    cur = 1
+    pending = 1
+    cont = 0
+    i = 0
+    while i < n {
+        l = string.array_get(lines, i)
+        if string.ends_with(l, " //@aeb:ins") == 1 {
+            strbuilder.append(sb, string.substring(l, 0, string.length(l) - 11))
+            pending = 1
+            cont = 0
+        } else if string.ends_with(l, " //@aeb:cont") == 1 {
+            strbuilder.append(sb, string.substring(l, 0, string.length(l) - 12))
+            pending = 1
+            cont = 1
+        } else {
+            at = cur
+            if cont == 1 { at = cur - 1 }
+            if pending == 1 && string.length(name) > 0 {
+                strbuilder.append(sb, "#line ${at} \"${qname}\"\n")
+            }
+            strbuilder.append(sb, l)
+            if cont == 0 { cur = cur + 1 }
+            pending = 0
+            cont = 0
+        }
+        if i < n - 1 { strbuilder.append(sb, "\n") }
         i = i + 1
     }
     string.array_free(lines)
@@ -983,7 +1067,16 @@ _append_node_return(text: string, sig: string) {
             if depth == 0 {
                 head = string.substring(text, 0, i)
                 tail = string.substring(text, i, n)
-                return string.concat(string.concat(head, "    return 0\n"), tail)
+                // The `}` keeps its source line. When code precedes it on
+                // that line (a one-line node), the `}` after the inserted line
+                // continues that source line rather than starting the next.
+                ret = "    return 0 //@aeb:ins\n"
+                ls = string.length(head)
+                while ls > 0 && string.char_at(head, ls - 1) != 10 { ls = ls - 1 }
+                if string.length(string.trim(string.substring(head, ls, string.length(head)))) > 0 {
+                    ret = "\n    return 0 //@aeb:cont\n"
+                }
+                return string.concat(string.concat(head, ret), tail)
             }
         }
         i = i + 1

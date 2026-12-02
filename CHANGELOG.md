@@ -12,6 +12,15 @@ authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
 
 ### Changed
 
+- **Errors in a build file name the build file.** With an Aether that takes
+  `#line` (the release after 0.959.0), aeb's rewritten copy of each build
+  file carries directives back to the original, so a type error or an
+  undeclared `os.system` reads `--> app/.build.ae:5:16` with your own line
+  under it, not a line of `target/_aeb/app__D_build_D_ae.ae`. aeb probes the
+  compiler once per run; older ones are unchanged.
+- **A one-line build file is sealed too.** `aeb(cap) { bldr.build() { ... } }`
+  on one line was never sealed, so it could call `os.system` without
+  declaring `os`.
 - **A build file reaches only what it declares.** Every function in a build
   file is sealed (Aether's `seal except`): it may use what it imports, but a
   std module with ambient authority (`os`, `fs`, `io`, `file`, `dir`, `net`,

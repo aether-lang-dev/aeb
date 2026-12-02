@@ -122,7 +122,18 @@ opt-in (Paul): the declaration sits on the line everyone reads first, and
 `aeb explain` shows it. Not a security boundary (a project module can still
 shell out, and seal does not reach through calls); `--sandbox` is. All 522
 build files here compile sealed; the 4 that shell out declare it.
-`itests/sealed-build-files.sh` pins it. servirtium-vcr (98 of 169) and
+`itests/sealed-build-files.sh` pins it. A one-line node is split after its
+`{` so it is sealed too (it was not, until 2026-12-02).
+
+**Errors name the user's file (`#line`, 2026-12-02).** Every line
+transform-ae inserts (SDK imports at the top, `seal except`, `return 0`, the
+legacy `if b == 0` guard) carries a ` //@aeb:ins` or ` //@aeb:cont` mark; its
+last step turns the marks into `#line N "app/.build.ae"` directives (aether
+docs/line-directive.md), or strips them when aeb-link did not pass a name.
+aeb-link passes one when `_aetherc_takes_line` finds the compiler accepts the
+directive (aether after 0.959.0; older ones say E0100). A new insertion in
+transform-ae must carry a mark, or every error below it is off by one.
+servirtium-vcr (98 of 169) and
 libphonenumber-ae (41 of 60) use os/io/fs directly and need declarations.
 
 Every build file in this tree, in google-monorepo-sim, and every one the

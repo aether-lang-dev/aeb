@@ -18,6 +18,10 @@
 #      constants are admitted.
 #   7. A legacy main() node cannot declare, so it is sealed too.
 #   8. aeb explain shows what a node declares.
+#   9. A one-line node (`aeb(cap) { bldr.build() { ... } }`) is sealed too.
+#  10. When the toolchain takes `#line` (aether after 0.959.0), the error in
+#      case 1 names the user's file and line, app/.build.ae:5, not a line of
+#      the generated copy under target/_aeb/. SKIPs on an older toolchain.
 #
 # Usage: AETHER=/path/to/ae ./itests/sealed-build-files.sh
 # Exit: 0 if every assertion passed; 1 otherwise.
@@ -171,6 +175,35 @@ aeb(cap, os, io) {
 AE
 ( cd "$W" && "$AEB" explain app ) > "$TMP/out" 2>&1
 if has "declares    os, io"; then pass "explain: declares os, io"; else fail "explain"; show; fi
+
+echo "9. a one-line node"
+echo "import bldr
+import std.os
+aeb(cap) { bldr.build() { _r = os.system(\"touch $MARK\") } }" > "$W/app/.build.ae"
+run
+if [ "$(rc)" != 0 ] && has "E0304" && [ ! -f "$MARK" ]; then pass "the one-liner is sealed"
+else fail "one-liner: exit $(rc)"; show; fi
+
+echo "10. errors name the user's line"
+AE_BIN="${AETHER:-ae}"
+AETHERC="$("$AE_BIN" --version 2>/dev/null | sed -n 's/^aetherc:[[:space:]]*//p' | sed -n 1p)"; AETHERC="${AETHERC% (*}"
+printf '#line 7 "p.ae"\nmain() {\n}\n' > "$TMP/probe.ae"
+if [ -x "$AETHERC" ] && "$AETHERC" "$TMP/probe.ae" "$TMP/probe.c" >/dev/null 2>&1; then
+    write <<AE
+import bldr
+import std.os
+aeb(cap) {
+    bldr.build() {
+        _r = os.system("touch $MARK")
+    }
+}
+AE
+    run
+    if has "--> app/.build.ae:5:" && ! grep -q -- "--> .*target/_aeb" "$TMP/out"; then pass "E0304 at app/.build.ae:5"
+    else fail "the error does not name app/.build.ae:5"; show; fi
+else
+    echo "  SKIP: this aetherc does not take #line"
+fi
 
 echo
 if [ "$FAILURES" -eq 0 ]; then echo "sealed-build-files: all passed"; exit 0; fi

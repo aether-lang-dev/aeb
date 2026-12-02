@@ -691,6 +691,19 @@ _resolve_libaether_dir(aether_dir: string) {
     return ""
 }
 
+// _aetherc_takes_line(aetherc, dir) — 1 when this aetherc reads `#line`
+// directives (aether docs/line-directive.md), 0 when it refuses them, as
+// every release up to 0.959.0 does (E0100, unexpected character).
+_aetherc_takes_line(aetherc: string, dir: string) {
+    probe = string.concat(dir, "/_line_probe.ae")
+    werr = io.write_file(probe, "#line 7 \"probe.ae\"\nmain() {\n}\n")
+    if string.length(werr) > 0 { return 0 }
+    rc = _sh_link("${aetherc} ${probe} ${dir}/_line_probe.c > /dev/null 2>&1")
+    _r1 = _sh_link("rm -f ${probe} ${dir}/_line_probe.c")
+    if rc == 0 { return 1 }
+    return 0
+}
+
 // _assert_libaether_floor(libaether_dir, aether_dir, toolchain) — the archive
 // that will actually be LINKED must be the compiler's own release.
 //
@@ -1037,6 +1050,13 @@ main() {
     fe_cwd = os.getcwd()
     fe_base = "aebfe v1\n${toolchain}\n${fe_tr_hash}\n${fe_ac_hash}\n${compile_lib_flags}\n${aeb_lib}\n${aebhome}\n${fe_cwd}"
     fe_hits = 0
+    // Whether this aetherc reads `#line N "file"` (aether, after 0.959.0):
+    // then transform-ae maps each line of the generated copy back to the
+    // user's build file, and an error names app/.build.ae:5, not a line of
+    // target/_aeb/app__D_build_D_ae.ae. Probed once, on the first node that
+    // compiles; an older aetherc refuses the directive (E0100). The answer
+    // is aetherc's, which fe_base already keys on.
+    line_ok = -1
     c_files = list.new()
     i = 0
     while i < n {
@@ -1094,6 +1114,10 @@ main() {
             tr_cmd = string.concat(tr_cmd, aeb_lib)
             tr_cmd = string.concat(tr_cmd, " ")
             tr_cmd = string.concat(tr_cmd, aebhome)
+            if line_ok < 0 { line_ok = _aetherc_takes_line(aetherc, build_dir) }
+            if line_ok == 1 && string.index_of(file_path, "'") < 0 {
+                tr_cmd = string.concat(tr_cmd, " '${file_path}'")
+            }
             // transform-ae refuses a node it cannot safely lower (retired grammar,
             // an unclosed block, a builder opened inside another builder's
             // block). Its rc was once discarded, so the build carried on from
