@@ -731,6 +731,14 @@ _assert_libaether_floor(libaether_dir: string, aether_dir: string, toolchain: st
     if op < 0 || string.ends_with(toolchain, ")") == 0 { return }
     ver = string.substring(toolchain, op + 2, string.length(toolchain) - 1)
     if string.length(ver) == 0 { return }
+    // The launcher checked this very file against this release already.
+    done = os.getenv("_AEB_ARCHIVE_CHECKED")
+    bar = string.index_of(done, "|")
+    if bar > 0 && string.equals(string.substring(done, bar + 1, string.length(done)), ver) == 1 {
+        st1, k1, _e1 = fs.stat(string.substring(done, 0, bar), 1)
+        st2, k2, _e2 = fs.stat(lib_a, 1)
+        if k1 == fs.KIND_OK && k2 == fs.KIND_OK && st1.dev == st2.dev && st1.ino == st2.ino { return }
+    }
     out, _e = _sh_capture_link(string.concat(string.concat(string.concat("grep -a -c -F '", ver), "' '"), string.concat(lib_a, "' 2>/dev/null")))
     n = string.trim(out)
     if string.length(n) == 0 { return } // grep unavailable — don't false-positive; the link still catches a real miss
@@ -1044,6 +1052,10 @@ main() {
     fe_on = 1
     if string.length(os.getenv("AEB_NO_FE_CACHE")) > 0 { fe_on = 0 }
     fe_memo = map.new()
+    // Large binaries (aetherc, libaether.a) are hashed through a memo keyed
+    // on their stat (tools/aebfe), kept beside the build's other keys.
+    fe_statf = string.concat(build_dir, "/_fe_stat")
+    if fe_on == 1 { _fsl = aebfe.stat_load(fe_memo, fe_statf) }
     fe_tr_hash = aebfe.file_hash(transform_ae, fe_memo)
     fe_ac_hash = aebfe.file_hash(aetherc, fe_memo)
     if string.length(fe_tr_hash) == 0 || string.length(fe_ac_hash) == 0 { fe_on = 0 }
@@ -1282,6 +1294,32 @@ main() {
     // Include path: generated C files use bare #include names but
     // real installs nest headers under include/aether/{runtime,std}/...
     // Add -I for every dir under the include root.
+    // The toolchain's -I flags and the libraries `ae cflags --libs` names are
+    // a function of the toolchain: kept from the last run (a find|sed|sort
+    // and an `ae` run, ~28 ms) while the compiler, its runtime archive, the
+    // ae and the overrides they read are the same.
+    tcf_file = string.concat(build_dir, "/_tc_flags")
+    tcf_key = ""
+    tcf_inc = ""
+    tcf_sys = ""
+    tcf_hit = 0
+    inc_raw = ""
+    if fe_on == 1 {
+        tcf_la = aebfe.file_hash(string.concat(libaether_dir, "/libaether.a"), fe_memo)
+        if string.length(tcf_la) > 0 && string.length(fe_ac_hash) > 0 {
+            tcf_key = aebfe.sha_text("tcflags v1\n${toolchain}\n${fe_ac_hash}\n${tcf_la}\n${aether_bin}\n${aether_dir}\n${os.getenv("AETHER_INCLUDE")}\n${os.getenv("PKG_CONFIG_PATH")}\n${os.getenv("AETHER_HOME")}")
+            tcf_text, tcf_err = io.read_file(tcf_file)
+            if string.length(tcf_err) == 0 && string.starts_with(tcf_text, "${tcf_key}\n") == 1 {
+                tcf_rest = string.substring(tcf_text, string.length(tcf_key) + 1, string.length(tcf_text))
+                tcf_nl = string.index_of(tcf_rest, "\n")
+                if tcf_nl >= 0 {
+                    tcf_sys = string.substring(tcf_rest, 0, tcf_nl)
+                    tcf_inc = string.substring(tcf_rest, tcf_nl + 1, string.length(tcf_rest))
+                    tcf_hit = 1
+                }
+            }
+        }
+    }
     inc_root = _resolve_aether_include(aether_dir)
     if string.length(inc_root) > 0 {
         // -I for every dir under the include root that ACTUALLY CONTAINS a
@@ -1326,7 +1364,12 @@ main() {
         //    (asks/windows-pkg-config-substitution-runs-in-cmd.md)
         find_cmd = string.concat("set -f; find ", inc_root)
         find_cmd = string.concat(find_cmd, " -type d -name .git -prune -o -type d -name build -prune -o -name *.h -print | sed -e s,/[^/]*$,, -e s,^,-I, | sort -u")
-        inc_raw, _ferr = _sh_capture_link(find_cmd)
+        if tcf_hit == 1 {
+            inc_raw = tcf_inc
+        } else {
+            inc_found, _ferr = _sh_capture_link(find_cmd)
+            inc_raw = inc_found
+        }
         inc_flags = _flags_from_lines_link(inc_raw)
         cc = string.concat(cc, inc_flags)
     }
@@ -1417,9 +1460,15 @@ main() {
     //
     // Fallback to the pkg-config probe (_resolve_sysdeps_link) only when
     // `cflags --libs` yields nothing — an ae too old to have the subcommand.
-    sysdeps = _aether_published_libs(aether_bin)
-    if string.length(string.trim(sysdeps)) == 0 {
-        sysdeps = _resolve_sysdeps_link()
+    sysdeps = tcf_sys
+    if tcf_hit == 0 {
+        sysdeps = _aether_published_libs(aether_bin)
+        if string.length(string.trim(sysdeps)) == 0 {
+            sysdeps = _resolve_sysdeps_link()
+        }
+        if string.length(tcf_key) > 0 && string.index_of(sysdeps, "\n") < 0 {
+            _tcw = io.write_file(tcf_file, "${tcf_key}\n${sysdeps}\n${inc_raw}")
+        }
     }
     // Windows SYSTEM libs libaether's crypto/net code needs (BCryptGenRandom ->
     // bcrypt, winsock -> ws2_32). These are MinGW system libraries, not
@@ -1468,6 +1517,13 @@ main() {
         }
     }
     if link_hit == 0 { _fld = aebfe.drop(link_keyf) }
+    if fe_on == 1 {
+        fe_big = list.new()
+        _fb1 = list.add(fe_big, aetherc)
+        _fb2 = list.add(fe_big, transform_ae)
+        _fb3 = list.add(fe_big, string.concat(libaether_dir, "/libaether.a"))
+        _fss = aebfe.stat_save(fe_memo, fe_statf, fe_big)
+    }
     if fe_hits > 0 || link_hit == 1 {
         reused = "aeb-link: reused the compiled form of ${fe_hits} of ${n} build files"
         if link_hit == 1 { reused = string.concat(reused, " and the linked orchestrator") }

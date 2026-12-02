@@ -12,6 +12,19 @@ authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
 
 ### Changed
 
+- **The native scheduler is the default on Linux and macOS.** aeb spawns
+  ready nodes itself instead of generating a Makefile for `make -jN`;
+  `AEB_SCHED=make` asks for make, which Windows keeps for now. Same
+  failure handling (a dependent of a failed node is skipped, with its log
+  saying why), and `AEB_NODE_TIMEOUT` now works without asking for native.
+- **A no-op build costs about half what it did.** A 26-node no-op went from
+  0.42 s to 0.21 s, and a one-file edit from 0.70 s to 0.36 s (medians of
+  interleaved runs; cargo: 0.20 s and 0.29 s on the same workspace): the dep
+  scan runs in-process instead of one `extract-deps` per node, `ae
+  --version` is asked once per run instead of seven times, the launcher's
+  freshness check is one `find` instead of a sed and a sort per module,
+  the toolchain's link flags and the hashes of aetherc and libaether.a are
+  kept between runs, and the scheduler change above.
 - **Errors in a build file name the build file.** With an Aether that takes
   `#line` (the release after 0.959.0), aeb's rewritten copy of each build
   file carries directives back to the original, so a type error or an

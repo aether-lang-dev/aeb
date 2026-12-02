@@ -32,6 +32,14 @@
 // Hashes are memoised per run in `memo` (path -> sha256): the same std and
 // SDK files are read by every node. A file the run itself rewrites must be
 // forgotten with forget() before it is hashed again.
+//
+// A large file (1 MB or more: aetherc, libaether.a) is hashed through a
+// memo kept between runs, keyed on what stat says of it (device, inode, size,
+// modification time in nanoseconds): those two alone cost ~21 ms a run.
+// stat_load/stat_save read and write it; an entry is recorded only for a file
+// last modified more than two seconds before, so a rewrite within the
+// timestamp's resolution cannot leave a stale entry that still matches (git's
+// "racily clean" rule). A file that changes gets a new stat and is hashed.
 
 import std.string
 import std.file
@@ -40,8 +48,10 @@ import std.io
 import std.map
 import std.strbuilder
 import std.cryptography
+import std.os
+import std.list
 
-exports(sha_text, file_hash, forget, key, load, save, drop)
+exports(sha_text, file_hash, forget, key, load, save, drop, stat_load, stat_save)
 
 // sha_text(s) — sha256 of s, "" if hashing is unavailable.
 sha_text(s: string) {
@@ -56,6 +66,22 @@ file_hash(p: string, memo: ptr) {
         h, _ = map.get_string(memo, p)
         return h
     }
+    // A large file: its hash from the stat memo when its stat still matches.
+    st_id = ""
+    st, kind, _serr = fs.stat(p, 1)
+    if kind == fs.KIND_OK && st.size >= 1048576 {
+        st_id = "${st.dev} ${st.ino} ${st.size} ${st.mtime_ns}"
+        sk = "stat\t${p}"
+        if map.has(memo, sk) == 1 {
+            rec, _ = map.get_string(memo, sk)
+            if string.starts_with(rec, "${st_id} ") == 1 {
+                h0 = string.substring(rec, string.length(st_id) + 1, string.length(rec))
+                _p0 = map.put(memo, p, string.concat(h0, ""))
+                return h0
+            }
+        }
+        if st.mtime_ns / 1000000 > os.now_unix_ms() - 2000 { st_id = "" }
+    }
     h = ""
     bytes, length, rerr = fs.read_binary(p)
     if string.length(rerr) == 0 {
@@ -63,7 +89,52 @@ file_hash(p: string, memo: ptr) {
         if string.length(herr) == 0 { h = d }
     }
     _p = map.put(memo, p, string.concat(h, ""))
+    if string.length(st_id) > 0 && string.length(h) > 0 {
+        _ps = map.put(memo, "stat\t${p}", "${st_id} ${h}")
+        _pd = map.put(memo, "stat\tdirty", "1")
+    }
     return h
+}
+
+// stat_load(memo, file) — read the stat memo (see the header) into `memo`.
+// A missing or unreadable file is an empty memo.
+stat_load(memo: ptr, f: string) {
+    text, err = io.read_file(f)
+    if string.length(err) > 0 { return 0 }
+    if string.starts_with(text, "aebfe-stat v1\n") == 0 { return 0 }
+    lines = string.split(text, "\n")
+    n = string.array_size(lines)
+    i = 1
+    while i < n {
+        l = string.array_get(lines, i)
+        tab = string.index_of(l, "\t")
+        if tab > 0 {
+            _p = map.put(memo, "stat\t${string.substring(l, 0, tab)}", string.substring(l, tab + 1, string.length(l)))
+        }
+        i = i + 1
+    }
+    string.array_free(lines)
+    return 0
+}
+
+// stat_save(memo, file, paths) — write the stat memo for `paths` (the large
+// files to remember), when this run recorded anything new.
+stat_save(memo: ptr, f: string, paths: ptr) {
+    if map.has(memo, "stat\tdirty") == 0 { return 0 }
+    sb = strbuilder.new(512)
+    strbuilder.append(sb, "aebfe-stat v1\n")
+    i = 0
+    while i < list.size(paths) {
+        p, _ = list.get_string(paths, i)
+        sk = "stat\t${p}"
+        if map.has(memo, sk) == 1 {
+            rec, _ = map.get_string(memo, sk)
+            strbuilder.append(sb, "${p}\t${rec}\n")
+        }
+        i = i + 1
+    }
+    _w = io.write_file(f, strbuilder.finish(sb))
+    return 0
 }
 
 // forget(memo, p) — drop p's memoised hash (the run has just rewritten it).

@@ -70,13 +70,13 @@ aeb(cap, os, io, file) {
 }
 EOF
 
-run() { # $1 = scheduler env ("" for make), $2 = FAIL_LIB
+run() { # $1 = scheduler env ("" for the default, native), $2 = FAIL_LIB
     rm -f "$WORK"/marks/*
     (cd "$WORK" && env $1 MARK_DIR="$WORK/marks" FAIL_LIB="$2" "$AEB" app/.build.ae >/dev/null 2>&1)
 }
 
-for sched in "" "AEB_JOBS=1" "AEB_SCHED=native"; do
-    name="${sched:-make}"
+for sched in "AEB_SCHED=make" "AEB_JOBS=1" ""; do
+    name="${sched:-native (the default)}"
     echo "failed-dep-skips-dependents: $name"
 
     run "$sched" 0; rc=$?
@@ -91,7 +91,9 @@ for sched in "" "AEB_JOBS=1" "AEB_SCHED=native"; do
     if ls "$WORK"/target/.aeb/rc/ 2>/dev/null | grep -q '^app'; then
         fail "$name: dependent has an .rc marker (stale or real) after being skipped"
     else pass "$name: no stale .rc marker for the skipped dependent"; fi
-    if [ -n "$sched" ]; then
+    # make skips a dependent itself and writes no log for it; the other two
+    # say why in the dependent's log.
+    if [ "$sched" != "AEB_SCHED=make" ]; then
         if grep -q "skipped: dependency lib/.build.ae failed" "$WORK"/target/.aeb/logs/app.log 2>/dev/null; then
             pass "$name: dependent's log says why it was skipped"
         else fail "$name: dependent's log has no skip reason"; fi

@@ -22,6 +22,7 @@ import bldr
 import aebfresh
 import provision
 import aebnode(dir_node, dir_nodes)
+import aebdeps
 import std.string
 import std.file
 import std.fs
@@ -247,15 +248,12 @@ strip_trailing_slash(s: string) {
     return string.concat(s, "")
 }
 
-// What extract-deps prints, alone on stdout, when it refuses a dep (it has
-// already said why on stderr). tools/extract-deps.ae has the same constant.
-const EXTRACT_DEPS_FAILED = "__AEB_EXTRACT_DEPS_FAILED__"
-
 // _deps_of(extract_deps_bin, f) — the build files `f` deps on, space-separated.
-// Stops the build when extract-deps refused one of them.
+// Stops the build when one of them is refused (tools/aebdeps has said why).
+// In-process: it was a run of tools/extract-deps per node, every run.
 _deps_of(extract_deps_bin: string, f: string) {
-    d = run_capture(string.concat(string.concat(extract_deps_bin, " "), f))
-    if string.contains(d, EXTRACT_DEPS_FAILED) == 1 {
+    d = string.trim(aebdeps.deps(f))
+    if string.equals(d, aebdeps.FAILED) == 1 {
         println("aeb: in ${f}")
         exit(1)
     }
@@ -286,7 +284,11 @@ _collect_prereqs(extract_deps_bin: string, files: ptr) {
     while i < n {
         f, _ = list.get(files, i)
         i = i + 1
-        raw = run_capture(string.concat(string.concat(extract_deps_bin, " --prereqs "), f))
+        raw = ""
+        if file.exists(string.concat(f, "")) == 1 {
+            pc, perr = io.read_file(string.concat(f, ""))
+            if perr == "" { raw = aebdeps.prereqs(pc) }
+        }
         rest = string.trim(raw)
         while string.length(rest) > 0 {
             sp = string.index_of(rest, " ")

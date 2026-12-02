@@ -99,10 +99,20 @@ esac
 # newer stdlib and then link 0.898.0's libaether.a (`undefined reference to
 # dir_list_error`, 2026-11-20). When the `ae` you chose would itself be steered
 # by AETHER_HOME to an aetherc of another version, aeb stops and names both.
+# _aeb_read_pin FILE — sets _aeb_pv to FILE's non-comment text with all
+# whitespace removed. In bash: two grep|tr pipelines cost ~18 ms a run.
+_aeb_read_pin() {
+    local l
+    _aeb_pv=""
+    while IFS= read -r l || [ -n "$l" ]; do
+        case "$l" in "#"*) ;; *) _aeb_pv="$_aeb_pv${l//[[:space:]]/}" ;; esac
+    done < "$1"
+    return 0
+}
 _aeb_pin_file="$AEB_HOME/AETHER_PIN"
 _aeb_pin=""
 if [ -f "$_aeb_pin_file" ]; then
-    _aeb_pin=$(grep -v '^#' "$_aeb_pin_file" 2>/dev/null | tr -d '[:space:]')
+    _aeb_read_pin "$_aeb_pin_file" 2>/dev/null; _aeb_pin="$_aeb_pv"
 fi
 
 # `0.447.0` -> `447`, `1.2.0` -> `1002`. Aether versions as 0.x.y today (x
@@ -111,9 +121,10 @@ fi
 # which a naive minor-only compare gets backwards. Non-numeric or missing
 # fields degrade to 0 rather than trusting the string shape.
 _aeb_vnum() {
-    _vs=$(printf '%s' "${1:-}" | sed -e 's/^[Vv]//')
-    _vmaj=$(printf '%s' "$_vs" | sed -e 's/\..*$//')
-    _vmin=$(printf '%s' "$_vs" | sed -e 's/^[0-9]*\.//' -e 's/\..*$//')
+    _vs="${1:-}"; _vs="${_vs#[Vv]}"
+    _vmaj="${_vs%%.*}"
+    _vmin=""
+    case "$_vs" in *.*) _vmin="${_vs#*.}"; _vmin="${_vmin%%.*}" ;; esac
     case "$_vmaj" in ''|*[!0-9]*) _vmaj=0 ;; esac
     case "$_vmin" in ''|*[!0-9]*) _vmin=0 ;; esac
     printf '%s' "$(( _vmaj * 1000 + _vmin ))"
@@ -132,7 +143,7 @@ _aeb_cache="${AEB_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/aeb}"
 # "fetching 0.452.0" landing in .../aether-0.447.0).
 _aeb_fetch_ver="$_aeb_pin"
 if [ -f "$AEB_HOME/AETHER_FETCH" ]; then
-    _aeb_fv=$(grep -v '^#' "$AEB_HOME/AETHER_FETCH" 2>/dev/null | tr -d '[:space:]')
+    _aeb_read_pin "$AEB_HOME/AETHER_FETCH" 2>/dev/null; _aeb_fv="$_aeb_pv"
     if [ -n "$_aeb_fv" ]; then _aeb_fetch_ver="$_aeb_fv"; fi
 fi
 _aeb_priv="$_aeb_cache/toolchain/aether-$_aeb_fetch_ver"
@@ -264,10 +275,44 @@ _aeb_fetch_private() {
     return 0
 }
 
-# _aeb_ae_version AE — the version `AE --version` reports, "" if none.
+# _aeb_ae_report AE — what `AE --version` says, into _aeb_rep_out. Asked
+# once per AE (resolved on PATH) and AETHER_HOME, which the answer depends on:
+# each ask costs ~15 ms and the launcher needs the answer up to four times.
+# The helpers below set variables rather than print, so that the memo
+# survives (a $(...) would ask in a subshell and forget).
+_aeb_rep_key=""
+_aeb_rep_out=""
+_aeb_ae_report() {
+    local b k
+    b="$(command -v "$1" 2>/dev/null || printf '%s' "$1")"
+    k="$b|${AETHER_HOME:-}|${AETHER_HOME+set}"
+    if [ "$k" != "$_aeb_rep_key" ]; then
+        _aeb_rep_out="$({ "$b" --version 2>/dev/null || true; })"
+        _aeb_rep_key="$k"
+    fi
+}
+# _aeb_ae_version AE — sets _aeb_v to the version `AE --version` reports,
+# "" if none.
 _aeb_ae_version() {
+    _aeb_v=""
     command -v "$1" >/dev/null 2>&1 || return 0
-    { "$1" --version 2>/dev/null || true; } | sed -n -e '1s/^ae \([^ ]*\).*$/\1/p' || true
+    _aeb_ae_report "$1"
+    local l="${_aeb_rep_out%%$'\n'*}"
+    case "$l" in "ae "*) l="${l#ae }"; _aeb_v="${l%% *}" ;; esac
+    return 0
+}
+# _aeb_aetherc_line AE — sets _aeb_v to the "<path> (<version>)" after
+# `aetherc:` in what `AE --version` says, "" if none.
+_aeb_aetherc_line() {
+    _aeb_v=""
+    _aeb_ae_report "$1"
+    local l rest="$_aeb_rep_out"
+    while [ -n "$rest" ]; do
+        l="${rest%%$'\n'*}"
+        if [ "$l" = "$rest" ]; then rest=""; else rest="${rest#*$'\n'}"; fi
+        case "$l" in aetherc:*) l="${l#aetherc:}"; _aeb_v="${l#"${l%%[![:space:]]*}"}"; return 0 ;; esac
+    done
+    return 0
 }
 
 # Which toolchain: _aeb_tc_kind is "user" (AETHER), "pinned" (aeb's private
@@ -302,7 +347,7 @@ elif [ "${AEB_TOOLCHAIN:-}" = "pinned" ]; then
     AETHER="$_aeb_priv/bin/ae"
     _aeb_tc_kind="pinned"
 else
-    _aeb_have=$(_aeb_ae_version ae)
+    _aeb_ae_version ae; _aeb_have="$_aeb_v"
     if [ -n "$_aeb_pin" ] && [ "$(_aeb_vnum "$_aeb_have")" -lt "$(_aeb_vnum "$_aeb_pin")" ]; then
         if [ -x "$_aeb_priv/bin/ae" ]; then
             AETHER="$_aeb_priv/bin/ae"
@@ -351,14 +396,14 @@ if [ "$_aeb_tc_kind" = "pinned" ]; then
     AETHER_HOME="$_aeb_priv"
     export AETHER_HOME
 fi
-_aeb_tc_ver=$(_aeb_ae_version "$_aeb_ae_abs")
+_aeb_ae_version "$_aeb_ae_abs"; _aeb_tc_ver="$_aeb_v"
 _aeb_tc_line=""
 _aeb_tc_path=""
 _aeb_tc_root=""
 _aeb_i=0
 while [ "$_aeb_i" -lt 3 ]; do
     _aeb_i=$((_aeb_i + 1))
-    _aeb_l=$({ "$_aeb_ae_abs" --version 2>/dev/null || true; } | sed -n 's/^aetherc:[[:space:]]*//p' | sed -n 1p || true)
+    _aeb_aetherc_line "$_aeb_ae_abs"; _aeb_l="$_aeb_v"
     [ -n "$_aeb_l" ] || break
     _aeb_lp="${_aeb_l% (*}"
     _aeb_lv="${_aeb_l##* (}"; _aeb_lv="${_aeb_lv%)}"
@@ -378,8 +423,20 @@ while [ "$_aeb_i" -lt 3 ]; do
         *)   _aeb_tc_root="" ;;
     esac
     [ -n "$_aeb_tc_root" ] || break
+    _aeb_prev_home="${AETHER_HOME-<unset>}"
     AETHER_HOME="$_aeb_tc_root"
     export AETHER_HOME
+    # Asking again with AETHER_HOME naming the root cannot change the answer
+    # when the root has no current/ to redirect to and its own bin/aetherc is
+    # the compiler named: ae takes a complete AETHER_HOME as it is, and an
+    # incomplete one falls through to how it found that aetherc before. Then
+    # the answer stands for the new AETHER_HOME too, and one ~15 ms ask is
+    # saved. A dev tree (build/aetherc) or a root with current/ asks again.
+    if [ "$_aeb_prev_home" != "$_aeb_tc_root" ] && [ ! -e "$_aeb_tc_root/current" ] \
+       && [ "$_aeb_lp" = "$_aeb_tc_root/bin/aetherc" ]; then
+        _aeb_rep_key="${_aeb_rep_key%%|*}|$AETHER_HOME|set"
+        break
+    fi
 done
 AETHER="$_aeb_ae_abs"
 export AETHER
@@ -409,6 +466,14 @@ if [ -n "$_aeb_tc_archive" ] && ! grep -a -q -F "$_aeb_tc_ver" "$_aeb_tc_archive
     echo "aeb:   It is likely an older install's leftover: remove it, or reinstall Aether." >&2
     exit 2
 fi
+# aeb-link makes the same check on the archive it links; this one passed,
+# so it can skip that archive when it is this file (`|` then the release).
+if [ -n "$_aeb_tc_archive" ]; then
+    _AEB_ARCHIVE_CHECKED="$_aeb_tc_archive|$_aeb_tc_ver"
+    export _AEB_ARCHIVE_CHECKED
+else
+    unset _AEB_ARCHIVE_CHECKED
+fi
 # The identity of this toolchain, which the helper tools aeb builds for itself
 # are stamped with (aeb_fresh below, tools/aebfresh): the aetherc it resolves,
 # else (an ae too old to say) its own version line.
@@ -417,6 +482,14 @@ _aeb_tc_id="$_aeb_tc_line"
 # A memo a parent aeb build left in the environment names the parent's
 # toolchain; this build asks its own.
 unset _AEB_AETHER_VERSION_CACHE
+# What `$AETHER --version` said, for the Aether tools this run starts
+# (bldr._ae_version_report), which would otherwise ask again: aeb-main asked
+# three times. Keyed on the ae and AETHER_HOME it was asked with, so a
+# process that changes either asks for itself.
+_aeb_ae_report "$AETHER"
+_AEB_AE_REPORT="$_aeb_rep_out"
+_AEB_AE_REPORT_KEY="$AETHER|${AETHER_HOME:-}"
+export _AEB_AE_REPORT _AEB_AE_REPORT_KEY
 
 # Absolute path to THIS trampoline, so a tool that needs to re-invoke aeb
 # (e.g. aeb-remote running `aeb --prereqs <target>` to derive a toolchain
@@ -549,6 +622,11 @@ aeb_fresh() {
     if [[ "$stamp" != "$_aeb_tc_id" ]] \
        || { [[ -n "$_aeb_tc_path" ]] && [[ "$_aeb_tc_path" -nt "$bin" ]]; }; then
         rm -f "$bin" 2>/dev/null || true
+        return 0
+    fi
+    # Nothing in the tree newer than the binary: nothing it is built from
+    # can be. One find instead of a sed and a sort per module of the closure.
+    if [[ -z "$(find "$AEB_HOME/tools" "$AEB_HOME/lib" -name '*.ae' -newer "$bin" -print -quit 2>/dev/null)" ]]; then
         return 0
     fi
     while IFS= read -r f; do

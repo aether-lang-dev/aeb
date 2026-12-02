@@ -558,13 +558,20 @@ main() {
     if string.length(jobs) == 0 {
         jobs = "${os.cpu_count()}" // native nproc (always >= 1)
     }
-    // AEB_SCHED=native opts into the in-process ready-queue scheduler
-    // (os.spawn_proc/wait_any) instead of shelling out to `make -jN`.
-    // Opt-in third mode while it earns the default; AEB_JOBS=1 still wins
-    // (one job means sequential, and the sequential loop already does that
-    // with less machinery).
-    want_native = 0
-    if string.equals(os.getenv("AEB_SCHED"), "native") == 1 { want_native = 1 }
+    // The in-process ready-queue scheduler (os.spawn_proc/wait_any) is the
+    // default on Linux and macOS since 2026-12-02; AEB_SCHED=make asks for
+    // `make -jN` instead. A no-op of 26 nodes spent ~55 ms more under make:
+    // make starts one recipe every few ms, each a shell running `date`
+    // twice around the node for its timing, where native spawns the node
+    // and times it in-process. Windows keeps make until the native path is
+    // proven there (winbaz); AEB_SCHED=native asks for it anywhere.
+    // AEB_JOBS=1 still wins (one job means sequential, and the sequential
+    // loop already does that with less machinery).
+    want_native = 1
+    if bldr._is_windows() == 1 { want_native = 0 }
+    sched = os.getenv("AEB_SCHED")
+    if string.equals(sched, "native") == 1 { want_native = 1 }
+    if string.equals(sched, "make") == 1 { want_native = 0 }
 
     // AEB_NODE_TIMEOUT=<secs> — a PER-NODE wall-clock cap, distinct from
     // the trampoline's whole-build `--timeout`. The whole-build watchdog
@@ -585,7 +592,7 @@ main() {
     }
     if node_timeout > 0 {
         if want_native == 0 {
-            println("aeb-driver: AEB_NODE_TIMEOUT needs AEB_SCHED=native (ignored)")
+            println("aeb-driver: AEB_NODE_TIMEOUT needs the native scheduler, not AEB_SCHED=make (ignored)")
             node_timeout = 0
         }
     }

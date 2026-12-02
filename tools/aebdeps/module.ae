@@ -1,0 +1,483 @@
+// aebdeps — the build files a build file deps on, read from its text.
+//
+// The edges of aeb's DAG, found with no compilation: every `dep("...")`
+// (resolved by lib/depspec's rules), every `scan("<glob>")` match, and, in a
+// project that keeps Maven artifacts as build files, each coordinate's node
+// (tools/aebmvn). aeb-main calls it in-process for every node it visits;
+// tools/extract-deps is the same code as a command, for gcheckout, the driver
+// and the tests. It was only a command until 2026-12-02, one process per
+// node per run: 26 for a 26-node no-op.
+//
+// Paths are relative to the working directory: callers run from the repo root.
+//
+// CONTRACT — no comments on dep() lines. This is a deliberately dumb, fast
+// TEXT scan (it runs BEFORE the .ae files are compiled, to build the DAG that
+// topo-sort orders — so there is no AST to consult yet). It matches the literal
+// `dep("…")` needle without understanding // comments or "…" strings. So a
+// dep("…") that appears only inside a `//` comment IS picked up as a real edge
+// (→ a spurious "No rule to make target"). Rather than grow a string-aware
+// comment stripper — a mini-parser reimplementing what the real compiler already
+// does — the rule is simply: do not write a dep("…")/scan("…") string inside a
+// comment. Keep the tool a grep; keep dep() calls out of comments.
+
+import std.string
+import std.file
+import std.fs
+import std.io
+import std.os
+import std.map
+import std.dir
+import aebnode(dir_node, dir_nodes)
+import aebmvn
+import depspec
+
+exports(FAILED, deps, prereqs)
+
+// What deps() returns when it refuses a dep, having said why on stderr.
+// extract-deps prints it alone on stdout; aeb-main stops the build.
+const FAILED = "__AEB_EXTRACT_DEPS_FAILED__"
+
+// Auto-prepend "./" so fs.glob's recursive `**` marker fires.
+// Mirrors the same trick `tools/scan-ae-files.ae` uses; see also
+// the runtime `bldr.scan(...)` setter.
+prepend_dot_slash(pattern: string) {
+    if string.length(pattern) == 0 { return pattern }
+    first = string.substring(pattern, 0, 1)
+    if string.equals(first, "/") == 1 { return pattern }
+    if string.length(pattern) >= 2 {
+        head2 = string.substring(pattern, 0, 2)
+        if string.equals(head2, "./") == 1 { return pattern }
+    }
+    return string.concat("./", pattern)
+}
+
+strip_dot_slash(p: string) {
+    if string.starts_with(p, "./") == 1 {
+        return string.substring(p, 2, string.length(p))
+    }
+    return string.concat(p, "")
+}
+
+// _dir_dep(d) — the build file a directory dep stands for: the one build
+// file in `d`, whatever its name (tools/aebnode). "" when `d` is not a
+// directory or holds no build file: no edge, as for any dep that is not on
+// disk. A directory with several build files stops the build, naming them;
+// the message goes to stderr and FAILED to stdout, which is what the callers
+// read (they capture stdout and cannot see the exit status).
+_dir_dep(d: string) {
+    if dir.exists(d) == 0 { return string.concat("", "") }
+    if string.length(dir_nodes(d)) == 0 { return string.concat("", "") }
+    p, err = dir_node(d)
+    if err != "" {
+        _w = io.stderr_write("aeb: dep(\"${d}\"): ${err}\n")
+        return FAILED
+    }
+    return p
+}
+
+resolve_dep(dep: string) {
+    if string.ends_with(dep, ".ae") == 1 {
+        return string.concat(dep, "")
+    }
+    return _dir_dep(dep)
+}
+
+// Directory component of a path (everything before the last "/"), or
+// "" when the path has no slash. Pure string op — extract-deps doesn't
+// import std.path.
+_dir_of(p: string) {
+    n = string.length(p)
+    i = n - 1
+    while i >= 0 {
+        ch = string.substring(p, i, i + 1)
+        if string.equals(ch, "/") == 1 {
+            return string.substring(p, 0, i)
+        }
+        i = i - 1
+    }
+    return string.concat("", "")
+}
+
+// Resolve a dep to a repo-root-relative .ae file path, supporting BOTH
+// conventions seen in the wild:
+//
+//   1. repo-root-relative path  — `dep(b, "jpa/example/.build.ae")`
+//      (or a module dir `dep(b, "jpa/example")`). Resolves from cwd
+//      (= repo root) via resolve_dep; used as-is when it exists.
+//
+//   2. depending-file-relative  — `dep(b, ".build.ae")` (a same-dir
+//      sibling) or `dep(b, "../common/.build.ae")`. When the
+//      root-relative form doesn't exist on disk, re-resolve the dep
+//      joined to `base_dir` (the directory of the .ae file declaring
+//      it) so a bare `.build.ae` becomes `<that-dir>/.build.ae`.
+//
+// Without (2), a same-dir `dep(b, ".build.ae")` emitted the bare
+// string `.build.ae`, which (a) failed the target-mode BFS's
+// file.exists check (resolved from cwd, not the depending file's dir)
+// so the dep never built, and (b) never matched its node key in the
+// scan-mode topo-sort, so ordering was unenforced. Both are the aeb
+// dep DAG silently dropping an edge — see the .dist.ae→.build.ae case.
+// --- git: coordinate handling (fetch-at-extract, model A) ---
+//
+// A `dep(b, "git:<repo>[@ref]#<dir:name>[=sha]")` is resolved STATICALLY here
+// by cloning the repo (pinned) into target/_pkg/<slug>/ and returning the
+// root-relative path to the synonym's `.name.ae` inside it — so the dep DAG
+// the orchestrator builds points at a real on-disk .ae. The runtime
+// bldr._git_dep does the SAME clone (idempotent: an existing pinned tree is
+// reused), so extraction and runtime agree on the path. Grammar + slug logic
+// mirror lib/build/module.ae's _git_* helpers. See asks/dep-git-coordinate.md.
+
+_xd_last_at(s: string) {
+    n = string.length(s)
+    i = n - 1
+    while i >= 0 {
+        if string.equals(string.substring(s, i, i + 1), "@") == 1 { return i }
+        i = i - 1
+    }
+    return 0 - 1
+}
+
+_xd_last_slash(s: string) {
+    n = string.length(s)
+    i = n - 1
+    while i >= 0 {
+        if string.equals(string.substring(s, i, i + 1), "/") == 1 { return i }
+        i = i - 1
+    }
+    return 0 - 1
+}
+
+// Resolve a "git:" coordinate to its root-relative .ae path, cloning on demand.
+resolve_git_dep(coord: string) {
+    body = string.substring(coord, 4, string.length(coord)) // strip "git:"
+    sha = ""
+    eq = string.index_of(body, "=")
+    if eq >= 0 {
+        sha = string.substring(body, eq + 1, string.length(body))
+        body = string.substring(body, 0, eq)
+    }
+    synonym = ""
+    hash = string.index_of(body, "#")
+    if hash >= 0 {
+        synonym = string.substring(body, hash + 1, string.length(body))
+        body = string.substring(body, 0, hash)
+    }
+    // body is now repo[@ref]
+    repo = body
+    ref = ""
+    at = _xd_last_at(body)
+    if at >= 0 {
+        repo = string.substring(body, 0, at)
+        ref = string.substring(body, at + 1, string.length(body))
+    }
+    if string.length(repo) == 0 { return string.concat("", "") }
+    if string.length(synonym) == 0 { return string.concat("", "") }
+
+    // slug = <repo-tail-without-.git>@<sha-or-ref-or-HEAD>
+    tail = repo
+    sl = _xd_last_slash(repo)
+    if sl >= 0 { tail = string.substring(repo, sl + 1, string.length(repo)) }
+    if string.length(tail) > 4 {
+        suf = string.substring(tail, string.length(tail) - 4, string.length(tail))
+        if string.equals(suf, ".git") == 1 { tail = string.substring(tail, 0, string.length(tail) - 4) }
+    }
+    pin = sha
+    if string.length(pin) == 0 { pin = ref }
+    if string.length(pin) == 0 { pin = "HEAD" }
+    // '-' separator (not '@'): the slug is a dir name aeb encodes into a C
+    // symbol; '@' isn't in encode_name's handled set, '-' is (→ _H_).
+    slug = string.concat(tail, string.concat("-", pin))
+    pkg_root = string.concat("target/_pkg/", slug)
+
+    // Clone if not already present at the right pin (idempotent reuse).
+    git_marker = string.concat(pkg_root, "/.git")
+    need_clone = 1
+    if file.exists(git_marker) == 1 {
+        head, _he = os.exec(string.concat("git -C '", string.concat(pkg_root, "' rev-parse HEAD")))
+        head = string.trim(head)
+        if string.length(sha) == 0 {
+            need_clone = 0
+        } else {
+            hl = string.length(sha)
+            if string.length(head) >= hl {
+                if string.equals(string.substring(head, 0, hl), sha) == 1 { need_clone = 0 }
+            }
+        }
+        if need_clone == 1 { _r = os.exec(string.concat("rm -rf '", string.concat(pkg_root, "'"))) }
+    }
+    if need_clone == 1 {
+        _m = os.exec("mkdir -p target/_pkg")
+        clone = "git clone --depth 1"
+        if string.length(ref) > 0 { clone = string.concat(clone, string.concat(" --branch '", string.concat(ref, "'"))) }
+        clone = string.concat(clone, string.concat(" '", string.concat(repo, string.concat("' '", string.concat(pkg_root, "'")))))
+        _c, _ce = os.exec(clone)
+        if string.length(sha) > 0 {
+            // Pin: deepen + checkout, then VERIFY (the clone happens here, so the
+            // supply-chain pin must be enforced here — fail loud on drift).
+            _co = os.exec(string.concat("git -C '", string.concat(pkg_root, string.concat("' fetch --unshallow 2>/dev/null; git -C '", string.concat(pkg_root, string.concat("' checkout --quiet '", string.concat(sha, "'")))))))
+            vhead, _ve = os.exec(string.concat("git -C '", string.concat(pkg_root, "' rev-parse HEAD")))
+            vhead = string.trim(vhead)
+            ok = 0
+            hl2 = string.length(sha)
+            if string.length(vhead) >= hl2 {
+                if string.equals(string.substring(vhead, 0, hl2), sha) == 1 { ok = 1 }
+            }
+            if ok == 0 {
+                // Diagnostic to STDERR (stdout is the dep-list channel — a
+                // println here would be parsed as bogus dep tokens). Remove the
+                // bad tree so a re-run can't false-pass it; return "" so the dep
+                // resolves to nothing and the build fails attributably.
+                _em = os.exec(string.concat("echo 'extract-deps: dep(git:) PIN MISMATCH for ", string.concat(repo, string.concat(" got ", string.concat(vhead, string.concat(" expected ", string.concat(sha, "' 1>&2")))))))
+                _rm = os.exec(string.concat("rm -rf '", string.concat(pkg_root, "'")))
+                return string.concat("", "")
+            }
+        }
+    }
+
+    // synonym "dir:name" -> "<pkg_root>/dir/.name.ae"
+    rel = ""
+    c = string.index_of(synonym, ":")
+    if c < 0 {
+        rel = string.concat(".", string.concat(synonym, ".ae"))
+    } else {
+        d = string.substring(synonym, 0, c)
+        nm = string.substring(synonym, c + 1, string.length(synonym))
+        if string.length(d) == 0 {
+            rel = string.concat(".", string.concat(nm, ".ae"))
+        } else {
+            rel = string.concat(d, string.concat("/.", string.concat(nm, ".ae")))
+        }
+    }
+    return string.concat(pkg_root, string.concat("/", rel))
+}
+
+resolve_dep_rel(dep: string, base_dir: string) {
+    // What the string names is lib/depspec's to say, the same rule bldr.dep
+    // applies at run time. git: is fetched and resolved to a real on-disk
+    // path; a package (maven:, npm:, ...) is not a file-DAG node — its SDK
+    // resolves it at build time — so it is no edge. (A bare "g:a:v" once
+    // fabricated a phantom node here: `make: No rule to make target
+    // 'hiccup_hiccup_2.0.0-RC3_.build.ae'`.) A string depspec refuses is
+    // reported by pass 3 (aebmvn.edges), which stops the scan.
+    k = depspec.kind(dep)
+    if string.equals(k, "git") == 1 {
+        return resolve_git_dep(dep)
+    }
+    if string.equals(k, "path") == 0 {
+        return ""
+    }
+    resolved = resolve_dep(dep)
+    if string.equals(resolved, FAILED) == 1 { return FAILED }
+    if string.length(resolved) > 0 {
+        if file.exists(resolved) == 1 {
+            return resolved
+        }
+    }
+    if string.length(base_dir) > 0 {
+        joined = string.concat(base_dir, "/")
+        joined = string.concat(joined, dep)
+        rel = resolve_dep(joined)
+        if string.equals(rel, FAILED) == 1 { return FAILED }
+        if string.length(rel) > 0 {
+            if file.exists(rel) == 1 {
+                return rel
+            }
+        }
+    }
+    return resolved
+}
+
+// Scan `content` for every `prereq(b, "<token>")` call and return the tokens
+// space-separated. Mirrors the dep(b, " needle-scan below. Tokens are
+// toolchain prerequisites (e.g. "zig:0.13"), NOT file paths — kept on a
+// separate `--prereqs` mode so they never mix into the dep-path output. The
+// caller (preflight / install-prereqs) runs this over the target's whole dep
+// closure and unions the result into the prerequisite set.
+// See docs/design/build-prerequisites-and-provisioning.md.
+prereqs(content: string) -> string {
+    out = ""
+    seen = map.new()
+    needle = "prereq(\""
+    nlen = string.length(needle)
+    rest = content
+    while string.length(rest) > 0 {
+        idx = string.index_of(rest, needle)
+        if idx < 0 {
+            rest = ""
+        } else {
+            after_open = idx + nlen
+            tail = string.substring(rest, after_open, string.length(rest))
+            close = string.index_of(tail, "\"")
+            if close < 0 {
+                rest = ""
+            } else {
+                tok = string.substring(tail, 0, close)
+                if string.length(tok) > 0 {
+                    if map.has(seen, tok) == 0 {
+                        if string.length(out) > 0 { out = string.concat(out, " ") }
+                        out = string.concat(out, tok)
+                        _e = map.put(seen, tok, "1")
+                    }
+                }
+                rest = string.substring(tail, close + 1, string.length(tail))
+            }
+        }
+    }
+    return out
+}
+// deps(path) — the build files `path` deps on, space-separated, in the
+// order found; "" when it has none or cannot be read; FAILED when one of them
+// is refused (the reason already on stderr).
+deps(path: string) -> string {
+    if file.exists(path) == 0 { return "" }
+    content, rerr = io.read_file(path)
+    if rerr != "" { return "" }
+    // Track emitted paths so dep+scan don't double-add and so the
+    // glob's depth-0 duplicates (fs.glob returns ./X twice when the
+    // pattern's `./**` matches a depth-0 file) collapse to one.
+    out = ""
+    seen = map.new()
+
+    // Directory of the .ae file we're scanning — base for resolving
+    // depending-file-relative deps (e.g. a same-dir `dep(".build.ae")`).
+    base_dir = _dir_of(path)
+
+    // Pass 1: dep("...") — explicit single-target deps. (Shape A dropped the
+    // explicit `b`: nodes now write dep("x"), not dep(b, "x"). This needle and
+    // the prereq/scan ones below match the b-free form — matching the OLD
+    // dep(b, " form here is what silently collapsed a Shape A graph to isolated
+    // single nodes: no dep edge was ever found. See the DSL rework.)
+    needle = "dep(\""
+    nlen = string.length(needle)
+
+    rest = content
+    while string.length(rest) > 0 {
+        idx = string.index_of(rest, needle)
+        if idx < 0 {
+            rest = ""
+        } else {
+            // Reject a match whose `dep(` is the tail of a longer identifier
+            // (pkg_dep(", a hypothetical xdep(") — the char before must not be
+            // a word char. A match at idx 0 has no predecessor → accept.
+            skip = 0
+            if idx > 0 {
+                pc = string.substring(rest, idx - 1, idx)
+                if string.compare(pc, "a") >= 0 { if string.compare(pc, "z") <= 0 { skip = 1 } }
+                if string.compare(pc, "A") >= 0 { if string.compare(pc, "Z") <= 0 { skip = 1 } }
+                if string.compare(pc, "0") >= 0 { if string.compare(pc, "9") <= 0 { skip = 1 } }
+                if string.equals(pc, "_") == 1 { skip = 1 }
+            }
+            after_open = idx + nlen
+            tail = string.substring(rest, after_open, string.length(rest))
+            close = string.index_of(tail, "\"")
+            if close < 0 {
+                rest = ""
+            } else if skip == 1 {
+                // advance past this false match without emitting
+                rest = string.substring(rest, after_open, string.length(rest))
+            } else {
+                dep = string.substring(tail, 0, close)
+                resolved = resolve_dep_rel(dep, base_dir)
+                if string.equals(resolved, FAILED) == 1 { return FAILED }
+                // A "" result means a git: dep failed to resolve (e.g. PIN
+                // MISMATCH) — emit nothing; the missing edge fails the build.
+                if string.length(resolved) > 0 {
+                    if map.has(seen, resolved) == 0 {
+                        if string.length(out) > 0 {
+                            out = string.concat(out, " ")
+                        }
+                        out = string.concat(out, resolved)
+                        _e_s = map.put(seen, resolved, "1")
+                    }
+                }
+                rest = string.substring(tail, close + 1, string.length(tail))
+            }
+        }
+    }
+
+    // Pass 2: scan(b, "...") — glob-based bulk dep discovery.
+    // Each pattern expands to every matching file at extraction time;
+    // each match becomes a dep of the file containing the scan() call.
+    // Runtime-side bldr.scan() expands the same set; aeb-main's
+    // `seen` map dedups when the BFS hits the same file via two
+    // routes.
+    //
+    // Patterns are auto-./-prefixed so fs.glob's recursive `**`
+    // marker works (see prepend_dot_slash above).
+    scan_needle = "scan(\""
+    snlen = string.length(scan_needle)
+    rest = content
+    while string.length(rest) > 0 {
+        sidx = string.index_of(rest, scan_needle)
+        if sidx < 0 {
+            rest = ""
+        } else {
+            sao = sidx + snlen
+            stail = string.substring(rest, sao, string.length(rest))
+            sclose = string.index_of(stail, "\"")
+            if sclose < 0 {
+                rest = ""
+            } else {
+                pat = string.substring(stail, 0, sclose)
+                norm = prepend_dot_slash(pat)
+                matches, gerr = fs.glob(norm)
+                if gerr == "" {
+                    n = dir_list_count(matches)
+                    j = 0
+                    while j < n {
+                        raw = dir_list_get(matches, j)
+                        clean = strip_dot_slash(raw)
+                        // Skip the file we're scanning IF the pattern
+                        // matched it — self-loop avoidance. resolve_dep
+                        // unnecessary (glob already gave us file paths).
+                        if string.equals(clean, path) == 0 {
+                            if map.has(seen, clean) == 0 {
+                                if string.length(out) > 0 {
+                                    out = string.concat(out, " ")
+                                }
+                                out = string.concat(out, clean)
+                                _e_s2 = map.put(seen, clean, "1")
+                            }
+                        }
+                        j = j + 1
+                    }
+                    dir_list_free(matches)
+                }
+                // Glob errors and zero-match cases are handled at
+                // runtime by `bldr.scan` (loud failure with a clear
+                // message). Here at extraction time we silently produce
+                // an empty contribution — extract-deps shouldn't be
+                // the place that reports user errors.
+                rest = string.substring(stail, sclose + 1, string.length(stail))
+            }
+        }
+    }
+
+    // Pass 3: Maven coordinates, in a project that keeps its artifacts as
+    // build files: each is an edge to its node, written on first use
+    // (tools/aebmvn). Elsewhere a coordinate is no edge, as before.
+    medges, merr = aebmvn.edges(path, content, base_dir)
+    if string.length(merr) > 0 {
+        _mw = io.stderr_write("aeb: ${path}: ${merr}\n")
+        return FAILED
+    }
+    if string.length(medges) > 0 {
+        mparts = string.split(medges, " ")
+        mn = string.array_size(mparts)
+        mi = 0
+        while mi < mn {
+            mp = string.concat(string.array_get(mparts, mi), "")
+            if string.length(mp) > 0 {
+                if map.has(seen, mp) == 0 {
+                    if string.length(out) > 0 { out = string.concat(out, " ") }
+                    out = string.concat(out, mp)
+                    _e_s3 = map.put(seen, mp, "1")
+                }
+            }
+            mi = mi + 1
+        }
+        string.array_free(mparts)
+    }
+
+    return out
+}

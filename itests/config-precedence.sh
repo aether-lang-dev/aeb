@@ -8,7 +8,8 @@
 # for jobs (the acceptance criterion) via an observable engine difference:
 # `--jobs 1` forces the SEQUENTIAL driver path (no target/.aeb/bldr.mk), while the
 # parallel/make path GENERATES bldr.mk — so the presence/absence of bldr.mk tells
-# us which `jobs` value the driver actually used.
+# us which `jobs` value the driver actually used. Both runs ask for make
+# (AEB_SCHED=make): the default scheduler, native, writes no bldr.mk.
 #
 # Assertions:
 #   1. FLAG BEATS ENV  — `--jobs 1` with AEB_JOBS=8 → sequential (no bldr.mk).
@@ -43,7 +44,7 @@ MK="$WORK/target/.aeb/bldr.mk"
 
 # --- 1. flag beats env: --jobs 1 forces sequential even with AEB_JOBS=8.
 rm -rf "$WORK/target"
-( cd "$WORK" && env AETHER_HOME="$(mktemp -d)" AEB_JOBS=8 "$AEB" --jobs 1 --scan '.build.ae' ) >/dev/null 2>&1 || true
+( cd "$WORK" && env AETHER_HOME="$(mktemp -d)" AEB_SCHED=make AEB_JOBS=8 "$AEB" --jobs 1 --scan '.build.ae' ) >/dev/null 2>&1 || true
 if [ ! -f "$MK" ]; then
   pass "--jobs 1 beats AEB_JOBS=8 → sequential path (no bldr.mk)"
 else
@@ -52,7 +53,7 @@ fi
 
 # --- 2. env beats default: AEB_JOBS=8 (no flag) → parallel/make path.
 rm -rf "$WORK/target"
-( cd "$WORK" && env AETHER_HOME="$(mktemp -d)" AEB_JOBS=8 "$AEB" --scan '.build.ae' ) >/dev/null 2>&1 || true
+( cd "$WORK" && env AETHER_HOME="$(mktemp -d)" AEB_SCHED=make AEB_JOBS=8 "$AEB" --scan '.build.ae' ) >/dev/null 2>&1 || true
 if [ -f "$MK" ]; then
   pass "AEB_JOBS=8 (no flag) → make/parallel path (bldr.mk present)"
 else

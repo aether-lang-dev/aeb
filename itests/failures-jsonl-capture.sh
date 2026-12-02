@@ -12,7 +12,9 @@
 #                          label/node/tag/rc and a non-empty stderr_tail.
 #   2. RESET AT START    — a second run with a different failure set replaces the
 #                          file (not appended to the prior run's lines).
-#   3. AEB_JOBS=1         — the sequential engine writes the same record.
+#   3. AEB_JOBS=1         — the sequential engine writes the same record, and
+#      AEB_SCHED=make      so does make (sections 1, 2 and 4 run the default,
+#                          the native scheduler).
 #   4. SUCCESS = EMPTY    — a clean build leaves the file empty (no stale lines).
 #   5. TELEMETRY POINTS   — the run output references the file on failure.
 #
@@ -109,6 +111,13 @@ if [ -f "$FJ" ] && grep -q 'badB' "$FJ"; then
   pass "AEB_JOBS=1 sequential engine writes the record"
 else
   fail "AEB_JOBS=1 wrote no failure record"; sed 's/^/    /' "$FJ" 2>/dev/null
+fi
+rm -rf "$WORK/target"
+run 'AEB_SCHED=make' >/dev/null 2>&1 || true
+if [ -f "$FJ" ] && grep -q 'badB' "$FJ"; then
+  pass "AEB_SCHED=make engine writes the record"
+else
+  fail "AEB_SCHED=make wrote no failure record"; sed 's/^/    /' "$FJ" 2>/dev/null
 fi
 
 # --- 4. A clean build leaves the file empty.

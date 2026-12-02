@@ -1847,7 +1847,16 @@ _resolve_aether_dir() {
 // strings where `ae` does not say (a toolchain older than the line, or no such
 // command).
 _ae_version_report(bin: string) {
-    raw, _e = _sh_capture("'${bin}' --version 2>/dev/null")
+    // The aeb launcher asked already and left the answer in the environment,
+    // keyed on the ae and AETHER_HOME it asked with. Anything else asks.
+    raw = ""
+    memo = os.getenv("_AEB_AE_REPORT")
+    if string.length(memo) > 0 && string.equals(os.getenv("_AEB_AE_REPORT_KEY"), "${bin}|${os.getenv("AETHER_HOME")}") == 1 {
+        raw = string.copy(memo)
+    } else {
+        r, _e = _sh_capture("'${bin}' --version 2>/dev/null")
+        raw = r
+    }
     aever = ""
     tcpath = ""
     tcver = ""

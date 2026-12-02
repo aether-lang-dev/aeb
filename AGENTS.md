@@ -15,11 +15,12 @@ BUILD files — every dep edge is a literal string in source, no
 runtime evaluation), topo-sorts, generates a single orchestrator
 `.ae` file with one function per module, compiles the whole thing to
 C, links to a native binary. That binary is one node's worth of work;
-`tools/aeb-driver.ae` then schedules the nodes — by default emitting a
-Makefile from the DAG and running `make -jN` so independent nodes run
-**concurrently as subprocesses**, coordinating via on-disk `.rc`
-markers (`AEB_JOBS=1` or a missing `make` → a sequential in-process
-loop instead). Within a single node, module functions are `_static`,
+`tools/aeb-driver.ae` then schedules the nodes — by default (Linux, macOS)
+with its own ready-queue over `os.spawn_proc`/`os.wait_any`, or, with
+`AEB_SCHED=make` and on Windows, by emitting a Makefile from the DAG and
+running `make -jN` — so independent nodes run **concurrently as
+subprocesses**, coordinating via on-disk `.rc` markers (`AEB_JOBS=1` →
+a sequential in-process loop instead). Within a single node, module functions are `_static`,
 sharing one in-memory visited-module map.
 
 ### Filenames, not magic targets
@@ -212,10 +213,10 @@ aeb scans the whole tree first, builds a directed graph from
 extractable, like Bazel BUILD files), topo-sorts, and produces every
 artifact in dependency order. Modules with no edge between them
 have no implied ordering — and independent nodes DO build
-concurrently: `tools/aeb-driver.ae` emits a Makefile from the DAG
-(one target per node, dep edges as prerequisites) and runs
-`make -jN` (N = `nproc`, override with `AEB_JOBS`; `-k` keeps going
-past a failure). `AEB_JOBS=1` or a missing `make` falls back to the
+concurrently: `tools/aeb-driver.ae` runs up to N ready nodes at once
+(N = `nproc`, override with `AEB_JOBS`), with its own scheduler by
+default, or through a generated Makefile and `make -jN -k` under
+`AEB_SCHED=make` (and on Windows). `AEB_JOBS=1` falls back to the
 sequential loop. (Parallelism is across NODES — each node is a whole
 toolchain invocation — not within a node; that's the orchestrator's
 correct grain. An older note here called parallelism "a TODO"; it
@@ -318,12 +319,14 @@ Runtime flow (one `aeb` invocation):
    node* (its module fn + that fn's transitive deps, deduped by the
    visited-set guard).
 4. **`tools/aeb-driver`** schedules the nodes: it reads the edges
-   file and, by default, emits a Makefile (one target per node, each
-   recipe = `_ae_build_all <root> <label>`, dep edges as
-   prerequisites) and runs `make -jN`, so independent nodes run as
-   **parallel subprocesses**, each writing a `.rc` marker the driver
-   collects for the final `[telemetry]` render. `AEB_JOBS=1` or no
-   `make` → a sequential loop calling the same binary per label.
+   file and spawns `_ae_build_all <root> <label>` for each ready node,
+   up to N at once (the native scheduler, default off Windows since
+   2026-12-02); under `AEB_SCHED=make` (and on Windows) it emits a
+   Makefile with one target per node instead and runs `make -jN`.
+   Either way independent nodes run as **parallel subprocesses**, each
+   writing a `.rc` marker the driver collects for the final
+   `[telemetry]` render. `AEB_JOBS=1` (or no `make` under make) → a
+   sequential loop calling the same binary per label.
    Within a node, module functions are `static` per TU and the
    visited map dedups multi-imported modules.
 
@@ -441,6 +444,25 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   (an imported module edited, a shadowing file appearing, an SDK edit, a
   broken node). The link is only reused when no module brings `@source` C or
   `// aether-link:` libraries, whose headers and archives the key cannot see.
+  Large files (>= 1 MB: aetherc, libaether.a) hash through a stat-keyed memo
+  kept between runs (`target/_aeb/_fe_stat`; dev, inode, size, mtime_ns, and
+  only for a file more than 2 s old, git's racily-clean rule): ~21 ms a run.
+  The toolchain's `-I` flags and `ae cflags --libs` are kept in
+  `target/_aeb/_tc_flags`, keyed on aetherc's and libaether.a's hashes.
+- **Per-run fixed cost (2026-12-02): count processes, not milliseconds.**
+  A no-op of the 26-node Rust spike was 339 processes; it is ~225, most of
+  them the nodes' own. What went: one `extract-deps` per node (now
+  `tools/aebdeps`, in-process; `extract-deps` is the same module as a
+  command), seven `ae --version` asks (the launcher asks once, or twice when
+  AETHER_HOME must be confirmed, and exports `_AEB_AE_REPORT` +
+  `_AEB_AE_REPORT_KEY` that `bldr._ae_version_report` reads), the launcher's
+  sed/sort/tr/grep pipelines (bash builtins now, and `aeb_fresh` tries one
+  `find -newer` before walking the import closure), a second grep of
+  libaether.a in aeb-link (`_AEB_ARCHIVE_CHECKED`), and make's shell + two
+  `date` per node (the native scheduler). Measure under load with care: a
+  sibling's test suite took the same no-op from 0.3 s to 6.8 s, and strace
+  inflates syscall-heavy steps tenfold; `strace -f --seccomp-bpf -e
+  trace=execve,exit_group` and interleaved medians are what held up.
 - `lib/bldr/module.ae` — the core API: `bldr.build()`,
   `bldr.begin()`, `dep()`, `bldr._get()`, artifact helpers.
   Every language SDK depends on this. Also hosts shared **fixture
@@ -1241,8 +1263,10 @@ exists if a need arises."
   makes it an argument), and a failed exec is NOT reported at spawn time
   — a nonexistent binary yields a valid token and empty err, surfacing
   only as exit 127 from `wait`. So "spawn returned no error" does not
-  mean "the node started". **Consumed**: `AEB_SCHED=native` in
-  `tools/aeb-driver.ae`. See `asks/halting-guarantees-and-build-
+  mean "the node started". **Consumed**: the native scheduler in
+  `tools/aeb-driver.ae`, the default on Linux and macOS since 2026-12-02
+  (`AEB_SCHED=make` for the Makefile path; Windows keeps make until
+  winbaz proves native, after which the Makefile path can go). See `asks/halting-guarantees-and-build-
   termination.md` § Postscript and
   `../aether/asks/os-run-pipe-on-windows-for-parallel-build-scheduling.md`.
 - **0.357 `ae build --emit=csrc`** — emits portable generated C +

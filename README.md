@@ -842,14 +842,20 @@ The summary, JSON dumps, and pass/fail are identical either way (same
 renderers); only the *location* of tool output differs, and a failing
 node's log is surfaced inline.
 
-Per-node runs **in parallel**: aeb emits a Makefile (one target per node,
-prerequisites from the dep DAG) and lets `make -jN` schedule it — so
+Per-node runs **in parallel**: on Linux and macOS aeb's own scheduler
+(built on Aether's `os.spawn_proc` / `os.wait_any`) spawns up to N ready
+nodes, reaps whichever finishes first and unblocks its dependents — so
 independent nodes build concurrently while deps are respected. Job count
 defaults to `nproc`; cap it with `AEB_JOBS=<n>` (`AEB_JOBS=1` forces
 sequential). On the polyglot sim this is **~2× faster** than the
-all-in-one path, not slower. If `make` isn't on PATH it falls back to a
-sequential per-node loop — same artifacts, no warning, just serial. So
-`make` is a dependency for *concurrency*, not for building at all.
+all-in-one path, not slower.
+
+`AEB_SCHED=make` schedules through GNU make instead: aeb emits a Makefile
+(one target per node, prerequisites from the dep DAG) and runs `make -jN`.
+That was the default until 2026-12-02 and still is on Windows. It costs
+more per node (make starts one recipe every few milliseconds, each a shell
+timing the node with `date`), about 55 ms on a 26-node no-op. If `make`
+isn't on PATH it falls back to a sequential per-node loop.
 
 Every scheduler handles a failure the same way: a node whose dep failed is
 **skipped**, not run (its log says which dep failed), nodes that don't
@@ -861,20 +867,13 @@ depend on the failure keep building, and aeb exits non-zero.
 > supported configuration. See
 > [`docs/guides/windows-cross-platform-notes.md`](docs/guides/windows-cross-platform-notes.md) § 4.
 
-**`AEB_SCHED=native`** (experimental) replaces `make` with an in-process
-ready-queue scheduler built on Aether's `os.spawn_proc` / `os.wait_any`
-— spawn up to N ready nodes, reap whichever finishes first, unblock its
-dependents. Same DAG, same `.rc`/`.ms` markers, same telemetry; no
-Makefile and no external `make` dependency, on any platform. Measured at
-parity with `make -jN` (3 × 2 s nodes: 4487 ms native vs 4464 ms make,
-against ~6000 ms serial). Needs `ae >= 0.442.0`.
+**`AEB_SCHED=native`** asks for aeb's own scheduler on Windows too, where
+it is not yet the default. Same DAG, same `.rc`/`.ms` markers, same
+telemetry; no Makefile and no external `make`.
 
 ```bash
 AEB_SCHED=native aeb .presubmit.ae
 ```
-
-Opt-in while it earns the default. `AEB_JOBS=1` still forces the
-sequential loop.
 
 **`AEB_NODE_TIMEOUT=<secs>`** caps each node's wall clock, which
 `--timeout` cannot: the whole-build watchdog kills the entire process
@@ -882,7 +881,7 @@ group, so one hung node takes healthy siblings down with it. Per-node,
 only the culprit dies:
 
 ```bash
-AEB_SCHED=native AEB_NODE_TIMEOUT=600 aeb .presubmit.ae
+AEB_NODE_TIMEOUT=600 aeb .presubmit.ae
 ```
 
 ```
@@ -1939,7 +1938,8 @@ aeb/
 │   ├── encode-name.ae         # path → C-safe identifier
 │   ├── infer-type.ae          # filename suffix → build/test/dist
 │   ├── file-to-label.ae       # file path → bldr.build() module label
-│   ├── extract-deps.ae        # parse a .ae file's dep("...") lines (+ --prereqs)
+│   ├── extract-deps.ae        # a .ae file's dep("...") edges (+ --prereqs), as a command
+│   ├── aebdeps/module.ae      # the same, in-process: what aeb-main calls per node
 │   ├── scan-ae-files.ae       # walk cwd for every .*.ae build file
 │   ├── topo-sort.ae           # DFS post-order over the file dep graph
 │   ├── mvn-to-aeb.ae          # pom.xml → .build.ae migration helper
