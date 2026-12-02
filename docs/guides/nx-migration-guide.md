@@ -81,7 +81,6 @@ One per framework stack, at the project root:
 ```aether
 // angular.deps.ae
 import bldr
-import bldr (dep)
 
 aeb(cap) {
     b = bldr.deps()
@@ -99,7 +98,6 @@ aeb(cap) {
 ```aether
 // react.deps.ae
 import bldr
-import bldr (dep)
 
 aeb(cap) {
     b = bldr.deps()
@@ -141,9 +139,7 @@ Angular 21+ uses Ivy natively — no `ngcc` step needed. For Angular 11-16, run 
 ```aether
 // libs/shared/product/types/.build.ae
 import bldr
-import bldr (dep, load_third_party_deps)
 import ts
-import ts (skip_lib_check)
 
 aeb(cap) {
     bldr.build() {
@@ -159,9 +155,7 @@ For modules with inter-module deps:
 ```aether
 // libs/shared/product/state/.build.ae  (Angular)
 import bldr
-import bldr (dep, load_third_party_deps)
 import angular
-import angular (skip_lib_check)
 
 aeb(cap) {
     bldr.build() {
@@ -181,9 +175,7 @@ Apps use `tsconfig.app.json` instead of `tsconfig.lib.json`:
 ```aether
 // apps/products/.build.ae
 import bldr
-import bldr (dep, load_third_party_deps)
 import angular
-import angular (skip_lib_check, tsconfig)
 
 aeb(cap) {
     bldr.build() {
@@ -213,7 +205,6 @@ aeb(cap) {
 ```aether
 // libs/shared/product/state/.tests.ae
 import bldr
-import bldr (dep, load_third_party_deps)
 import jest
 
 aeb(cap) {
@@ -297,7 +288,6 @@ module.exports = {
 ```aether
 // apps/cart/.dist.ae
 import bldr
-import bldr (dep, load_third_party_deps)
 import webpack
 
 aeb(cap) {
@@ -333,7 +323,6 @@ Create a minimal `angular.json` at the repo root with the app's build config:
 ```aether
 // apps/products/.dist.ae
 import bldr
-import bldr (dep, load_third_party_deps)
 import angular
 
 aeb(cap) {

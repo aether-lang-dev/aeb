@@ -3,18 +3,6 @@
 Surfaced by `ae help <script>.tests.ae --lib .aeb/lib` when a name
 below appears. See docs/cic-help.md for the mechanism.
 
-## Bare setters need the second import line
-
-The setters inside a `bash.test() { ... }` / `bash.run() { ... }`
-block (`script`, `jobs`, `pre_command`, `post_command`, `fixture_seed`,
-`fixture_server`) resolve as plain top-level calls — NOT against the
-`bash` namespace. A block that uses them needs BOTH `import bash` (for
-the builder verb) AND a selective `import bash (script)` (for the bare
-setter names). A missing second import surfaces as
-`undefined function 'script'`.
-
-Pattern: literal-name `script`
-
 ## `test` counts pass/fail; `script` just runs
 
 `bash.test()` is the test runner — per-test PASS/FAIL accounting,

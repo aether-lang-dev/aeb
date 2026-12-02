@@ -113,7 +113,6 @@ A Rust shared library that depends on a vendored `jni` crate:
 ```aether
 import bldr
 import rust
-import rust (crate_name, edition, crate_type, lib_path, lib_name)
 
 aeb(cap) {
     bldr.build() {
@@ -152,7 +151,6 @@ A Spring Boot test module with Maven dependencies via a BOM:
 import bldr
 import java
 import maven (load_bom_file)
-import java (release, source_layout, enable_preview, parameters)
 
 aeb(cap) {
     bldr.build() {
@@ -627,7 +625,7 @@ once the artifact exists.
 
 ```aether
 import bldr
-import java (javac)
+import java
 
 aeb(cap) {
     bldr.build() {
@@ -1239,7 +1237,6 @@ running the exporter to emit the formula.
 import bldr
 import meta
 import brew
-import brew (aeb_target, binary)
 
 aeb(cap) {
     bldr.build() {
@@ -1590,9 +1587,6 @@ python.package() { … }     // generate pyproject.toml and build wheel
 
 ```aether
 import bash
-import bash (script, jobs, pre_command, post_command, on_failure,
-              fixture_seed, fixture_server,
-              path, seed_bin, bin, args, port, ready_after_ms)  // see note below
 
 bash.test() {              // exit 0 = PASS, non-zero = FAIL
     script("test_a.sh")
@@ -1651,7 +1645,6 @@ bash.run() {               // non-test runner: codegen, asset prep, etc.
 
 ```aether
 import aether
-import aether (source, output, caps, extra_source, extra_source_glob, link_flag, regen, regen_with, no_closure_regen)
 
 aether.program() {                   // shells out to `ae build` by default —
     source("main.ae")                 //   honours aether.toml [[bin]].
@@ -1748,14 +1741,13 @@ aether.driver_test() {                    // Custom env-var name override.
 }
 ```
 
-> **Note on the two `import` lines.** Aether resolves identifiers
-> inside a `receiver.method(args) { block }` body as plain top-level
-> calls, not against the receiver's namespace. So `bash.test() {
-> script("…") }` won't find `script` unless it's also in scope at the
-> top level — hence the second `import bash (script, jobs)` line.
-> The alternative is to fully qualify every setter
-> (`bash.test() { bash.script("…") }`), which works but reads
-> noisily.
+> **Setters need only `import bash`.** Inside a `bash.test() { ... }` block,
+> a bare name such as `script` or `jobs` resolves against `bash`, the
+> block's module. aeb's files once carried a second `import bash (script,
+> jobs)` line for this; no Aether that aeb runs on (0.927 or later) needs
+> it, and it is harmless where it remains. A function of a *different* module called bare
+> inside the block still needs its own selective import: `load_bom_file`
+> inside `bldr.build() { ... }` needs `import maven (load_bom_file)`.
 
 > **Sharing code between build scripts.** A build script can't `import` a
 > module just because it sits in the same directory: aeb compiles a copy of

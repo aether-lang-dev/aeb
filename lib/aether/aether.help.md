@@ -14,17 +14,6 @@ realising it changes how the whole target builds.
 
 Pattern: literal-name `extra_source`
 
-## Bare setters need the second import line
-
-Setters inside an `aether.program() { ... }` block (`source`,
-`output`, `extra_source`, `link_flag`, `regen`, `target`) resolve as
-plain top-level calls, not against the `aether` namespace. The block
-needs BOTH `import aether` and a selective `import aether (source,
-output)`. A missing second import surfaces as `undefined function
-'source'`.
-
-Pattern: literal-name `source`
-
 ## `regen` runs before the build, gated on mtime
 
 `regen(...)` declares an `.ae` → generated-`.c` step that runs before

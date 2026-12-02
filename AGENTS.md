@@ -706,14 +706,18 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   bodies.** Plain helpers can't see it. Pass through as
   `builder_map: ptr` parameter from the call site. See
   `_compile_and_link` in `lib/aether/module.ae` for the pattern.
-- **The two-`import` requirement for bare setters.** Inside a
-  `receiver.method() { block }` body, identifiers in `block` are
-  resolved as plain top-level calls, not against the receiver's
-  namespace. So `bash.test() { script("...") }` won't find
-  `script` unless `import bash (script)` is also at the top of the
-  file. Same for every SDK. Documented in README's "note on the
-  two import lines" callout. Real bug filed and pushed back as
-  not-a-bug — `asks/aether-program-bare-setters-bug.md`.
+- **One `import` per SDK; the second, selective one is gone (2026-12-02).**
+  Inside `bash.test() { script("...") }`, a bare `script` resolves against
+  the block's module, `bash`, with only `import bash` (true on every Aether
+  aeb accepts, 0.927 up). aeb's build files used to carry a second
+  `import bash (script, jobs)` line for this, filed upstream as
+  `asks/aether-program-bare-setters-bug.md` and pushed back on at the time.
+  The 642 redundant lines (423 files) were deleted, and neither generator
+  (`BldResolve.java`, `mvn-to-aeb`) writes them any more. A selective import
+  is still REAL when the bare name belongs to a different module than the
+  block it is called in: `load_bom_file(...)` inside `bldr.build() { }` needs
+  `import maven (load_bom_file)`; those 206 lines stay. Itest heredoc fixtures
+  keep some second imports on purpose, so that spelling stays exercised.
 - **`${...}` interpolation eats bash parameter expansions.**
   Aether's string interpolation grabs `${...}` at parse time, so
   embedding a literal `${1%%|*}` in a string literal silently
@@ -1162,8 +1166,8 @@ exists if a need arises."
   inside the module dirs so `aeb --init`'s `.aeb/lib/<name>` symlinks
   carry them. Two residual `ae help` quirks (still open): namespaced
   library calls are reported as `undefined function` even with
-  `--lib`, and a hint fires once per `import` of its module — so
-  aeb's mandatory two-import idiom doubles each hint. See TODO.md.
+  `--lib`, and a hint fires once per `import` of its module (which
+  doubled each hint while aeb's files imported every SDK twice). See TODO.md.
 - **0.150 multi-entry `--lib` search path** — `--lib a --lib b` or
   PATH-style `--lib a:b`; `AETHER_LIB_DIR` takes a list too. **Now
   consumed**: `tests/run.sh` builds with `--lib lib --lib tools`,

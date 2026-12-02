@@ -63,9 +63,7 @@ disk; no resolver runs and nothing is fetched.
 ```aether
 // greeter/.build.ae
 import bldr
-import bldr (dep)
 import java
-import java (release, source_layout)
 
 aeb(cap) {
     bldr.build() {

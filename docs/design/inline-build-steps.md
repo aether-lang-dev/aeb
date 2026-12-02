@@ -153,7 +153,6 @@ that `target/<module>/` dir, so it reads the artifact straight from
 ```aether
 // docs/examples/inline-git-changelog/.dist.ae
 import bldr
-import bldr (dep)
 import std.io
 import std.string
 import std.path

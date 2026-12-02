@@ -21,7 +21,6 @@ never because of what the file is named.
 ```aether
 import bldr
 import webhook
-import webhook (url, on, header)
 
 aeb(cap) {
     bldr.build() {

@@ -1230,7 +1230,6 @@ shape — pick sources + flags by host OS:
 ```aether
 import bldr
 import c
-import c (sources, cflag)
 import std.os
 import std.string
 
@@ -1401,7 +1400,6 @@ Local mode (on the Proxmox host, shells out to `pct`):
 
 ```aether
 import container
-import container (template, hostname, memory, cores, net, storage)
 
 container.pct() {
     template("local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst")
@@ -2364,7 +2362,6 @@ wrinkle like Clojure):
 ```aether
 import bldr
 import kotlin
-import kotlin (main_class)
 
 aeb(cap) {
     bldr.build() {
@@ -2414,9 +2411,7 @@ consumes via `dep`:
 // itests/pytorch/third_party/fmt/.build.ae
 import bldr
 import fetch
-import fetch (url, sha256, extract_to, strip_components)
 import c
-import c (sources, cflag, header_dir)
 
 aeb(cap) {
     bldr.build() {

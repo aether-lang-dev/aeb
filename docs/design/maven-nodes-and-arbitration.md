@@ -18,7 +18,6 @@ third_party/java/<group dirs>/<artifact>/<version>/.jar.ae
 // org.hibernate.common:hibernate-commons-annotations:5.1.2.Final, as its pom declares it.
 // Written by `aeb mvn add`; run that again rather than edit this.
 import bldr
-import bldr (dep)
 import java
 aeb(cap) {
     bldr.build() {

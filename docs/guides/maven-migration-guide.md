@@ -135,7 +135,6 @@ For each leaf module, create a `.build.ae` using the deps from Step 1.
 import bldr
 import maven (load_bom_file)
 import java
-import java (release, source_layout, enable_preview)
 
 aeb(cap) {
     bldr.build() {
@@ -177,7 +176,7 @@ load_bom_file("spring-milestone.bom.ae")  // adds the data-bom + milestone repo
 
 **QueryDSL / annotation processing** — add the APT dep and generated sources dir:
 ```aether
-import java (release, source_layout, enable_preview, generated_sources)
+import java
 
     dep("maven:com.querydsl:querydsl-jpa")
     dep("maven:com.querydsl:querydsl-apt")
@@ -200,7 +199,6 @@ Each module with `src/test/java` gets a `.tests.ae`. The test file depends on it
 import bldr
 import maven (load_bom_file)
 import java
-import java (release, source_layout, enable_preview, test_timeout)
 
 aeb(cap) {
     bldr.build() {

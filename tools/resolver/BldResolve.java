@@ -416,13 +416,9 @@ public class BldResolve {
                 n.append("// ").append(coord).append(", as its pom declares it.\n");
                 n.append("// Written by `aeb mvn add`; run that again rather than edit this.\n");
                 n.append("import bldr\n");
-                if (!direct.isEmpty()) n.append("import bldr (dep)\n");
                 n.append("import java\n");
-                List<String> setters = new ArrayList<>();
                 StringBuilder block = new StringBuilder();
                 if (!pomOnly && !repoUrls.isEmpty()) {
-                    setters.add("central");
-                    setters.add("repo");
                     block.append("            central()\n");
                     for (String u : repoUrls) block.append("            repo(\"").append(u).append("\")\n");
                 }
@@ -467,16 +463,12 @@ public class BldResolve {
                     String dc = coordOf(dep);
                     depLines.append("        dep(\"").append(nodeDir(into, dep)).append("/.jar.ae\")\n");
                     for (var ex : raw.exclusions()) {
-                        if (!setters.contains("excluding")) setters.add("excluding");
                         block.append("            excluding(\"").append(dep.toArtifactString())
                                 .append("\", \"").append(ex.groupId()).append(":")
                                 .append(ex.artifactId()).append("\")\n");
                     }
                     askedBy.computeIfAbsent(dc, k -> new ArrayList<>()).add(coord);
                     queue.add(dep);
-                }
-                if (!setters.isEmpty()) {
-                    n.append("import java (").append(String.join(", ", setters)).append(")\n");
                 }
                 n.append("aeb(cap) {\n    bldr.build() {\n").append(depLines);
                 String call = pomOnly
@@ -526,7 +518,7 @@ public class BldResolve {
             }
             String body = "// The default for " + ga + " wherever a classpath would hold more than one\n"
                     + "// version of it and no node closer to the leaf says otherwise.\n"
-                    + "import bldr\nimport bldr (dep, dep_arbitration, and_not)\nimport java\n"
+                    + "import bldr\nimport java\n"
                     + "aeb(cap) {\n    bldr.build() {\n"
                     + "        dep_arbitration(\"" + ga + "\", \"" + v + "\", and_not(\""
                     + String.join(", ", others) + "\"))\n"

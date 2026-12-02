@@ -296,10 +296,10 @@ Grammar: elixir.compile, elixir.test, elixir.generate_manifest
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| elixir | compile | delegated | lib/elixir/module.ae:216 | `mix compile` | elixir.compile |
-| elixir | test | delegated | lib/elixir/module.ae:190 | `mix test` | elixir.test |
-| elixir | resolve | delegated | lib/elixir/module.ae:184 | `mix deps.get` | elixir.test (deps_get_first) |
-| elixir | incremental | delegated | lib/elixir/module.ae:216 | `mix compile` | elixir.compile |
+| elixir | compile | delegated | lib/elixir/module.ae:215 | `mix compile` | elixir.compile |
+| elixir | test | delegated | lib/elixir/module.ae:189 | `mix test` | elixir.test |
+| elixir | resolve | delegated | lib/elixir/module.ae:183 | `mix deps.get` | elixir.test (deps_get_first) |
+| elixir | incremental | delegated | lib/elixir/module.ae:215 | `mix compile` | elixir.compile |
 
 ### erlang
 
@@ -307,12 +307,12 @@ Grammar: erlang.nif, erlang.compile, erlang.eunit, erlang.generate_manifest
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| erlang | compile | aeb | lib/erlang/module.ae:328 | `${cc} -O2 -fPIC` | erlang.nif |
-| erlang | compile | aeb | lib/erlang/module.ae:350 | `erlc -o` | erlang.nif |
-| erlang | compile | delegated | lib/erlang/module.ae:395 | `rebar3 compile` | erlang.compile |
-| erlang | test | delegated | lib/erlang/module.ae:412 | `rebar3 eunit` | erlang.eunit |
-| erlang | test | aeb | lib/erlang/module.ae:462 | `erl -noshell` | erlang.eunit (test module form) |
-| erlang | test | aeb | lib/erlang/module.ae:162 | `escript` | erlang.eunit (escript form) |
+| erlang | compile | aeb | lib/erlang/module.ae:327 | `${cc} -O2 -fPIC` | erlang.nif |
+| erlang | compile | aeb | lib/erlang/module.ae:349 | `erlc -o` | erlang.nif |
+| erlang | compile | delegated | lib/erlang/module.ae:394 | `rebar3 compile` | erlang.compile |
+| erlang | test | delegated | lib/erlang/module.ae:411 | `rebar3 eunit` | erlang.eunit |
+| erlang | test | aeb | lib/erlang/module.ae:461 | `erl -noshell` | erlang.eunit (test module form) |
+| erlang | test | aeb | lib/erlang/module.ae:161 | `escript` | erlang.eunit (escript form) |
 
 ### gleam
 
@@ -347,12 +347,12 @@ Grammar: groovy.groovyc, groovy.groovyc_test; setters source_layout, target_byte
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | groovy | compile | aeb | lib/groovy/module.ae:122 | `groovyc_bin` | groovy.groovyc |
-| groovy | compile | aeb | lib/groovy/module.ae:661 | `groovyc_cmd(` | groovy.groovyc_test |
-| groovy | test | aeb | lib/groovy/module.ae:769 | `run_cmd` | groovy.groovyc_test |
-| groovy | test | aeb | lib/groovy/module.ae:608 | `groovy.ui.GroovyMain` | groovy.groovyc_test |
-| groovy | resolve | aeb | lib/groovy/module.ae:300 | `maven.classpath(ctx)` | groovy.groovyc |
-| groovy | incremental | module-only | lib/groovy/module.ae:319 | `cache.available()` | groovy.groovyc |
-| groovy | cache | yes | lib/groovy/module.ae:362 | `cache.put(` | groovy.groovyc |
+| groovy | compile | aeb | lib/groovy/module.ae:660 | `groovyc_cmd(` | groovy.groovyc_test |
+| groovy | test | aeb | lib/groovy/module.ae:768 | `run_cmd` | groovy.groovyc_test |
+| groovy | test | aeb | lib/groovy/module.ae:607 | `groovy.ui.GroovyMain` | groovy.groovyc_test |
+| groovy | resolve | aeb | lib/groovy/module.ae:299 | `maven.classpath(ctx)` | groovy.groovyc |
+| groovy | incremental | module-only | lib/groovy/module.ae:318 | `cache.available()` | groovy.groovyc |
+| groovy | cache | yes | lib/groovy/module.ae:361 | `cache.put(` | groovy.groovyc |
 
 ### haskell
 
@@ -371,11 +371,11 @@ Grammar: janet.run, janet.test, janet.deps, janet.install, janet.jpm_build, jane
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| janet | test | aeb | lib/janet/module.ae:127 | `'${janet}' '${scr}'` | janet.test / janet.run |
-| janet | test | delegated | lib/janet/module.ae:236 | `"test"` | janet.test (no script) |
-| janet | compile | delegated | lib/janet/module.ae:342 | `"build", "build"` | janet.jpm_build |
-| janet | resolve | delegated | lib/janet/module.ae:318 | `"deps", "deps"` | janet.deps |
-| janet | package | aeb | lib/janet/module.ae:369 | `cp -f` | janet.package |
+| janet | test | aeb | lib/janet/module.ae:126 | `'${janet}' '${scr}'` | janet.test / janet.run |
+| janet | test | delegated | lib/janet/module.ae:235 | `"test"` | janet.test (no script) |
+| janet | compile | delegated | lib/janet/module.ae:341 | `"build", "build"` | janet.jpm_build |
+| janet | resolve | delegated | lib/janet/module.ae:317 | `"deps", "deps"` | janet.deps |
+| janet | package | aeb | lib/janet/module.ae:368 | `cp -f` | janet.package |
 
 ### java
 
@@ -384,19 +384,19 @@ Grammar: java.javac, java.javac_test, java.junit, java.junit5, java.java_main, j
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | java | compile | aeb | lib/java/module.ae:245 | `javac_bin = "javac"` | java.javac |
-| java | compile | aeb | lib/java/module.ae:1586 | `javac_cmd(` | java.javac_test |
-| java | compile | delegated | lib/java/module.ae:858 | `"compile"` | java.mvn_project |
+| java | compile | aeb | lib/java/module.ae:1587 | `javac_cmd(` | java.javac_test |
+| java | compile | delegated | lib/java/module.ae:859 | `"compile"` | java.mvn_project |
 | java | test | aeb | lib/java/module.ae:396 | `org.junit.runner.JUnitCore` | java.junit |
-| java | test | aeb | lib/java/module.ae:1880 | `org.junit.platform.console.ConsoleLauncher` | java.junit5 |
-| java | test | aeb | lib/java/module.ae:2022 | `-ea` | java.java_main |
-| java | test | delegated | lib/java/module.ae:871 | `"test"` | java.mvn_project |
-| java | resolve | aeb | lib/java/module.ae:1117 | `maven.classpath(ctx)` | java.javac |
-| java | resolve | aeb | lib/java/module.ae:632 | `cryptography.sha256_file` | java.jar_pinned |
-| java | package | aeb | lib/java/module.ae:1499 | `jar --create` | java.package_jar |
-| java | package | aeb | lib/java/module.ae:2118 | `jar cfM` | java.shade |
-| java | package | aeb | lib/java/module.ae:2217 | `jar cfM` | java.thin_jar |
-| java | incremental | module-only | lib/java/module.ae:1218 | `cache.available()` | java.javac |
-| java | cache | yes | lib/java/module.ae:1228 | `cache.get(` | java.javac |
+| java | test | aeb | lib/java/module.ae:1881 | `org.junit.platform.console.ConsoleLauncher` | java.junit5 |
+| java | test | aeb | lib/java/module.ae:2023 | `-ea` | java.java_main |
+| java | test | delegated | lib/java/module.ae:872 | `"test"` | java.mvn_project |
+| java | resolve | aeb | lib/java/module.ae:1118 | `maven.classpath(ctx)` | java.javac |
+| java | resolve | aeb | lib/java/module.ae:633 | `cryptography.sha256_file` | java.jar_pinned |
+| java | package | aeb | lib/java/module.ae:1500 | `jar --create` | java.package_jar |
+| java | package | aeb | lib/java/module.ae:2119 | `jar cfM` | java.shade |
+| java | package | aeb | lib/java/module.ae:2218 | `jar cfM` | java.thin_jar |
+| java | incremental | module-only | lib/java/module.ae:1219 | `cache.available()` | java.javac |
+| java | cache | yes | lib/java/module.ae:1229 | `cache.get(` | java.javac |
 
 ### javascript
 
@@ -404,10 +404,10 @@ Grammar: javascript.build, javascript.test, javascript.pack, javascript.consumer
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| javascript | compile | delegated | lib/javascript/module.ae:156 | `npm install` | javascript.build |
+| javascript | compile | delegated | lib/javascript/module.ae:155 | `npm install` | javascript.build |
 | javascript | test | delegated | lib/javascript/module.ae:173 | `npm test` | javascript.test |
-| javascript | test | delegated | lib/javascript/module.ae:138 | `npx jest` | javascript.test (jest_on) |
-| javascript | resolve | delegated | lib/javascript/module.ae:130 | `npm install` | javascript.test/pack npm_install |
+| javascript | test | delegated | lib/javascript/module.ae:137 | `npx jest` | javascript.test (jest_on) |
+| javascript | resolve | delegated | lib/javascript/module.ae:129 | `npm install` | javascript.test/pack npm_install |
 | javascript | package | delegated | lib/javascript/module.ae:253 | `npm pack` | javascript.pack |
 
 ### jest
@@ -425,7 +425,7 @@ Grammar: julia.test, julia.generate_manifest
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| julia | test | aeb | lib/julia/module.ae:173 | `--color=no` | julia.test |
+| julia | test | aeb | lib/julia/module.ae:172 | `--color=no` | julia.test |
 
 ### kotlin
 
@@ -446,8 +446,8 @@ Grammar: lfe.test (setters src, test_src, pa, run_main), lfe.generate_manifest
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| lfe | compile | aeb | lib/lfe/module.ae:164 | `lfec -o` | lfe.test |
-| lfe | test | aeb | lib/lfe/module.ae:123 | `lfe -noshell` | lfe.test |
+| lfe | compile | aeb | lib/lfe/module.ae:163 | `lfec -o` | lfe.test |
+| lfe | test | aeb | lib/lfe/module.ae:122 | `lfe -noshell` | lfe.test |
 
 ### lua
 
@@ -488,14 +488,14 @@ Grammar: nim.build, nim.test, nim.generate_manifest (emits .nimble), nim.consume
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| nim | compile | aeb | lib/nim/module.ae:218 | `nim_c_cmd` | nim.build (test_file) |
-| nim | compile | aeb | lib/nim/module.ae:146 | `nim c -r ` | nim.test |
-| nim | compile | delegated | lib/nim/module.ae:199 | `nimble build` | nim.build (no test_file) |
-| nim | test | delegated | lib/nim/module.ae:246 | `nimble test` | nim.test (no test_file) |
-| nim | test | aeb | lib/nim/module.ae:269 | `nim_c_run_cmd` | nim.test (test_file) |
-| nim | resolve | delegated | lib/nim/module.ae:199 | `nimble build` | nim.build (no test_file) |
-| nim | package | delegated | lib/nim/module.ae:199 | `nimble build` | nim.build (no test_file) |
-| nim | incremental | delegated | lib/nim/module.ae:199 | `nimble build` | nim.build (no test_file) |
+| nim | compile | aeb | lib/nim/module.ae:217 | `nim_c_cmd` | nim.build (test_file) |
+| nim | compile | aeb | lib/nim/module.ae:145 | `nim c -r ` | nim.test |
+| nim | compile | delegated | lib/nim/module.ae:198 | `nimble build` | nim.build (no test_file) |
+| nim | test | delegated | lib/nim/module.ae:245 | `nimble test` | nim.test (no test_file) |
+| nim | test | aeb | lib/nim/module.ae:268 | `nim_c_run_cmd` | nim.test (test_file) |
+| nim | resolve | delegated | lib/nim/module.ae:198 | `nimble build` | nim.build (no test_file) |
+| nim | package | delegated | lib/nim/module.ae:198 | `nimble build` | nim.build (no test_file) |
+| nim | incremental | delegated | lib/nim/module.ae:198 | `nimble build` | nim.build (no test_file) |
 
 ### pharo
 
@@ -513,8 +513,8 @@ Grammar: php.test (setters phpunit_phar, phpunit_phar_url, phpunit_phar_sha256, 
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| php | test | aeb | lib/php/module.ae:91 | `${runner}${config_part}` | php.test |
-| php | test | aeb | lib/php/module.ae:155 | `"phpunit"` | php.test (step() fallback) |
+| php | test | aeb | lib/php/module.ae:90 | `${runner}${config_part}` | php.test |
+| php | test | aeb | lib/php/module.ae:154 | `"phpunit"` | php.test (step() fallback) |
 
 ### pnpm
 

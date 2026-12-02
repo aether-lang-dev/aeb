@@ -478,8 +478,9 @@ builder jar_pinned(coord: string, sha256: string): int {
 // Each pinned coordinate resolves from the content-addressed cache, then
 // ~/.m2, then each declared repo in order — verified against its sha256
 // (fail-closed). Because the hash is the trust boundary, the repo list is a
-// pure reachability concern: list any mirror/proxy. Setters central/repo/
-// pinned are bare-imported: `import java (central, repo, pinned)`.
+// pure reachability concern: list any mirror/proxy. Inside the
+// `java.mvn_repo() { ... }` block, central/repo/pinned resolve against java
+// with only `import java`.
 
 central(_ctx: ptr) {
     _append_repo(_ctx, "https://repo1.maven.org/maven2")
