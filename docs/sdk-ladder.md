@@ -559,26 +559,26 @@ Grammar: rust.rustc, rust.rustc_test, rust.cargo_project, rust.cargo_project_exi
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| rust | compile | aeb | lib/rust/module.ae:1980 | `rustc_cmd(` | rust.rustc |
-| rust | test | aeb | lib/rust/module.ae:1980 | `rustc_cmd(` | rust.rustc_test |
-| rust | resolve | aeb | lib/rust/module.ae:1932 | `rust_dep_dirs_including_transitive` | rust.rustc |
-| rust | incremental | module-only | lib/rust/module.ae:2041 | `_rustc_key(` | rust.rustc |
-| rust | resolve | lockfile | lib/rust/module.ae:2507 | `_crate_source(` | rust.rustc (crates_io, from `aeb cargo add`) |
-| rust | compile | aeb | lib/rust/module.ae:2355 | `build_script_cmd(` | rust.rustc (build_script) |
-| rust | compile | delegated | lib/rust/module.ae:1344 | `cargo build` | rust.cargo_project |
-| rust | compile | delegated | lib/rust/module.ae:1232 | `cargo_build_cmd` | rust.cargo_project_existing |
-| rust | compile | delegated | lib/rust/module.ae:1675 | `cargo build -p` | rust.build_crate |
-| rust | compile | delegated | lib/rust/module.ae:915 | `cargo check --workspace` | rust.check_workspace |
-| rust | compile | delegated | lib/rust/module.ae:1548 | `cargo check -p` | rust.check |
-| rust | test | delegated | lib/rust/module.ae:1279 | `cargo test` | rust.cargo_test_existing |
-| rust | test | delegated | lib/rust/module.ae:936 | `cargo test --workspace` | rust.test_workspace |
-| rust | test | delegated | lib/rust/module.ae:1622 | `cargo test -p` | rust.test |
-| rust | resolve | delegated | lib/rust/module.ae:1004 | `rust_registry_deps_including_transitive` | rust.crate_registry |
-| rust | resolve | delegated | lib/rust/module.ae:1433 | `crates-io` | rust.cargo_project_existing |
-| rust | package | delegated | lib/rust/module.ae:1344 | `cargo build` | rust.cargo_project |
-| rust | incremental | delegated | lib/rust/module.ae:819 | `cargo has its own` | rust.cargo_project |
-| rust | cache | yes | lib/rust/module.ae:1121 | `cache.available` | rust.cargo_project |
-| rust | cache | yes | lib/rust/module.ae:1507 | `cache.available` | rust.cargo_build |
+| rust | compile | aeb | lib/rust/module.ae:2006 | `rustc_cmd(` | rust.rustc |
+| rust | test | aeb | lib/rust/module.ae:2006 | `rustc_cmd(` | rust.rustc_test |
+| rust | resolve | aeb | lib/rust/module.ae:1958 | `rust_dep_dirs_including_transitive` | rust.rustc |
+| rust | incremental | module-only | lib/rust/module.ae:2063 | `_rustc_key(` | rust.rustc |
+| rust | resolve | lockfile | lib/rust/module.ae:2533 | `_crate_source(` | rust.rustc (crates_io, from `aeb cargo add`) |
+| rust | compile | aeb | lib/rust/module.ae:2381 | `build_script_cmd(` | rust.rustc (build_script) |
+| rust | compile | delegated | lib/rust/module.ae:1370 | `cargo build` | rust.cargo_project |
+| rust | compile | delegated | lib/rust/module.ae:1227 | `cargo_build_cmd` | rust.cargo_project_existing |
+| rust | compile | delegated | lib/rust/module.ae:1701 | `cargo build -p` | rust.build_crate |
+| rust | compile | delegated | lib/rust/module.ae:930 | `cargo check --workspace` | rust.check_workspace |
+| rust | compile | delegated | lib/rust/module.ae:1574 | `cargo check -p` | rust.check |
+| rust | test | delegated | lib/rust/module.ae:1294 | `cargo test` | rust.cargo_test_existing |
+| rust | test | delegated | lib/rust/module.ae:952 | `cargo test --workspace` | rust.test_workspace |
+| rust | test | delegated | lib/rust/module.ae:1648 | `cargo test -p` | rust.test |
+| rust | resolve | delegated | lib/rust/module.ae:1019 | `rust_registry_deps_including_transitive` | rust.crate_registry |
+| rust | resolve | delegated | lib/rust/module.ae:1459 | `crates-io` | rust.cargo_project_existing |
+| rust | package | delegated | lib/rust/module.ae:1370 | `cargo build` | rust.cargo_project |
+| rust | incremental | delegated | lib/rust/module.ae:845 | `cargo has its own` | rust.cargo_project |
+| rust | cache | yes | lib/rust/module.ae:1147 | `cache.available` | rust.cargo_project |
+| rust | cache | yes | lib/rust/module.ae:1533 | `cache.available` | rust.cargo_build |
 
 ### scala
 
