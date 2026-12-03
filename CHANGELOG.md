@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.350 (2026-12-03)
+
 Needs Aether 0.927.0 or later (was 0.898.0): sealing build files relies on
 `seal except` fixes up to 0.927. Fetches 0.962.0 when it has to fetch one.
 
