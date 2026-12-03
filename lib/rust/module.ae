@@ -799,6 +799,32 @@ _cargo_version() {
     return string.trim(raw)
 }
 
+// _rustc_bin() — the toolchain's own rustc, resolved once per node from
+// `rustc --print sysroot` where the node runs, so the project's toolchain
+// choice (rustup default, override, or the project's rust-toolchain file)
+// decides it. Every compile then calls that binary, not rustup's proxy: a
+// crate's own rust-toolchain.toml (proc-macro2 and quote ship one asking for
+// rust-src) must not pick or modify the toolchain mid-build. Through the
+// proxy, rustup read that file in the crate's dir and installed rust-src on
+// a fresh CI runner while parallel rustc calls saw a half-changed toolchain
+// ("the 'rustc' binary ... is not applicable to the 'stable-...' toolchain").
+// Cargo has the same rule: rustup's cargo proxy fixes the toolchain for
+// everything below it. "rustc" when the sysroot has none (not a rustup or
+// standard layout).
+_rustc_bin() {
+    cached = os.getenv("_AEB_RUSTC_BIN")
+    if string.length(cached) > 0 { return cached }
+    raw, _e = bldr._sh_capture("rustc --print sysroot 2>/dev/null")
+    sysroot = string.trim(raw)
+    bin = "rustc"
+    if string.length(sysroot) > 0 {
+        cand = path.join(sysroot, "bin/rustc")
+        if file.exists(cand) == 1 { bin = cand }
+    }
+    _s = os.setenv("_AEB_RUSTC_BIN", bin)
+    return bin
+}
+
 _rustc_version() {
     cached = os.getenv("_AEB_RUSTC_VERSION_CACHE")
     if string.length(cached) > 0 { return cached }
@@ -2569,7 +2595,7 @@ _unpacked_is(dir: string, sha: string) {
 
 // _host_triple() — rustc's host, for TARGET and HOST.
 _host_triple() {
-    raw, _e = bldr._sh_capture("rustc -vV 2>/dev/null")
+    raw, _e = bldr._sh_capture("'${_rustc_bin()}' -vV 2>/dev/null")
     lines = string.split(raw, "\n")
     n = string.array_size(lines)
     out = ""
@@ -2771,7 +2797,7 @@ _run_build_script(ctx: ptr, b: ptr, deps: ptr, pkg: string, crate: string, ver: 
     bsx, _ = map.get(deps, "bs_externs")
     bsl, _ = map.get(deps, "bs_ldirs")
     meta_h, _mh = cache.hash_inputs(list_of1(string.concat(mod_dir, "#build-script")))
-    cmd = build_script_cmd("rustc", edition, src, bdir, string.substring(meta_h, 0, 16), features, bsx, bsl, cap)
+    cmd = build_script_cmd(_rustc_bin(), edition, src, bdir, string.substring(meta_h, 0, 16), features, bsx, bsl, cap)
     exe = path.join(bdir, "build_script_build")
     dfile = path.join(bdir, "build_script_build.d")
     keyf = path.join(bdir, ".rustc.key")
@@ -2805,7 +2831,7 @@ _run_build_script(ctx: ptr, b: ptr, deps: ptr, pkg: string, crate: string, ver: 
         if string.equals(uu, "host") == 1 { host_unit = 1 }
     }
     if host_unit == 1 { _e7 = list.add(envs, "DEBUG=false") } else { _e7b = list.add(envs, "DEBUG=true") }
-    _e8 = list.add(envs, "RUSTC=rustc")
+    _e8 = list.add(envs, string.concat("RUSTC=", _rustc_bin()))
     _e9 = list.add(envs, "RUSTDOC=rustdoc")
     _e10 = list.add(envs, "CARGO_ENCODED_RUSTFLAGS=")
     if string.length(links_key) > 0 { _e11 = list.add(envs, "CARGO_MANIFEST_LINKS=${links_key}") }
@@ -2823,7 +2849,7 @@ _run_build_script(ctx: ptr, b: ptr, deps: ptr, pkg: string, crate: string, ver: 
         string.array_free(fl)
     }
     _e12 = list.add(envs, "CARGO_CFG_FEATURE=${features}")
-    pc, _pce = bldr._sh_capture("rustc --print cfg 2>/dev/null")
+    pc, _pce = bldr._sh_capture("'${_rustc_bin()}' --print cfg 2>/dev/null")
     ce = cfg_env(pc)
     ci = 0
     while ci < list.size(ce) {
@@ -3051,7 +3077,7 @@ builder rustc(): int {
     meta = bldr._get(ctx, "module_dir")
     meta_h, _mh = cache.hash_inputs(list_of1(meta))
     meta_s = string.substring(meta_h, 0, 16)
-    cmd = rustc_cmd("rustc", name, edition, ctype, root_src, target_dir, out_file, meta_s, release, cfgs, features, externs, ldirs, 0)
+    cmd = rustc_cmd(_rustc_bin(), name, edition, ctype, root_src, target_dir, out_file, meta_s, release, cfgs, features, externs, ldirs, 0)
     cmd = _tier2_cmd(t2, cmd)
     dfile = path.join(target_dir, "${name}.d")
     keyf = path.join(target_dir, ".rustc.key")
@@ -3127,7 +3153,7 @@ builder rustc_test(): int {
     externs, _ = map.get(deps, "externs")
     ldirs, _ = map.get(deps, "ldirs")
     test_bin = path.join(target_dir, "${name}-test")
-    cmd = rustc_cmd("rustc", name, edition, ctype, root_src, target_dir, test_bin, "test", release, cfgs, features, externs, ldirs, 1)
+    cmd = rustc_cmd(_rustc_bin(), name, edition, ctype, root_src, target_dir, test_bin, "test", release, cfgs, features, externs, ldirs, 1)
     cmd = _tier2_cmd(t2, cmd)
     println("${mod_dir}: rustc --test ${name}")
     rc = bldr._sh(cmd)

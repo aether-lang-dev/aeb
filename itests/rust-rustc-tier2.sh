@@ -77,9 +77,19 @@ else fail "the nodes or the resolution are not as expected"; fi
 if grep -q "(0 written," "$TMP/add2"; then pass "a second add of the same closure writes nothing"
 else fail "second add: $(grep 'crate units' "$TMP/add2")"; fi
 
+# A crate's own rust-toolchain.toml must not choose the toolchain mid-build
+# (proc-macro2 and quote ship one): greet names a toolchain nobody has, and
+# its build script asks $RUSTC for its version from greet's dir, as
+# proc-macro2's does. Through rustup's proxy that fails (or, on a fresh CI
+# runner, installs a component while other rustc calls run); aeb hands build
+# scripts the toolchain's own rustc, as Cargo does.
+printf '[toolchain]\nchannel = "aeb-no-such-toolchain"\n' > "$W/greet/rust-toolchain.toml"
 cat > "$W/greet/build.rs" <<'RS'
-use std::{env, fs, path::Path};
+use std::{env, fs, path::Path, process::Command};
 fn main() {
+    let rustc = env::var("RUSTC").unwrap();
+    let v = Command::new(&rustc).arg("--version").output().unwrap();
+    assert!(v.status.success(), "$RUSTC --version failed: {}", String::from_utf8_lossy(&v.stderr));
     let out = env::var("OUT_DIR").unwrap();
     fs::write(Path::new(&out).join("generated.rs"),
               "pub fn build_tag() -> &'static str { \"gen1\" }").unwrap();
