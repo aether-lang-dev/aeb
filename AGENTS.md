@@ -820,7 +820,10 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   `import contrib.aeocha` + `make install-contrib` dance is retired);
   (b) the cache hasher's roots are source_dir + ancestors, the node's
   `lib()` dirs (symlinked sibling checkouts included), `<source_dir>/src`
-  and the project root `AEB_PROGRAM_LIB` (`_key_import_roots`); every
+  and `AEB_PROGRAM_LIB` (`_key_import_roots`): the project root, then the
+  dirs of the packages its aether.toml `[dependencies]` names, which aeb-link
+  takes from `ae lib-path` (`_program_lib`; aetherc reads no aether.toml, and a
+  package's module root is its own `modules =`, not its repo name); every
   candidate an import resolves to across them is hashed. aeb's own `lib/` is
   NOT a root of a program node (its `lua`, `python`, `ruby`, ... are builder
   modules and would shadow a package's bridges): a program that imports an aeb

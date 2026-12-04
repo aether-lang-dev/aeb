@@ -193,6 +193,61 @@ _lib_sep_link() {
     return ":"
 }
 
+// _dep_dirs_from_lib_path(out, repo_root, sep) — PURE. From what `ae lib-path`
+// printed in the project root, the dependency dirs, joined with sep: each
+// absolute line that is not the root itself. The relative entries (the
+// project's `lib`) are already searched, being under the root.
+_is_abs_link(p: string) {
+    if string.starts_with(p, "/") == 1 { return 1 }
+    if string.length(p) >= 3 {
+        if string.substring(p, 1, 2) == ":" { return 1 }
+    }
+    return 0
+}
+
+_dep_dirs_from_lib_path(out: string, repo_root: string, sep: string) {
+    acc = ""
+    rest = out
+    while string.length(rest) > 0 {
+        nl = string.index_of(rest, "\n")
+        line = rest
+        if nl < 0 {
+            rest = ""
+        } else {
+            line = string.substring(rest, 0, nl)
+            rest = string.substring(rest, nl + 1, string.length(rest))
+        }
+        line = string.trim(line)
+        if _is_abs_link(line) == 1 {
+            if line != repo_root {
+                if string.length(acc) > 0 { acc = string.concat(acc, sep) }
+                acc = string.concat(acc, line)
+            }
+        }
+    }
+    return acc
+}
+
+// _program_lib(repo_root, ae_bin) — AEB_PROGRAM_LIB: the root, then the
+// project's installed dependencies. `ae lib-path` runs only when aether.toml
+// declares [dependencies] (one process, not one per run). AETHER_LIB_DIR is
+// blanked for it, or the caller's own value would come back as a dependency.
+// Any failure (an ae without lib-path, a package not installed) leaves the
+// root alone, as before.
+_program_lib(repo_root: string, ae_bin: string) {
+    if string.length(repo_root) == 0 { return "" }
+    toml = string.concat(repo_root, "/aether.toml")
+    if file.exists(toml) == 0 { return repo_root }
+    text, rerr = io.read_file(toml)
+    if string.length(rerr) > 0 { return repo_root }
+    if string.contains(text, "[dependencies]") == 0 { return repo_root }
+    out, err = _sh_capture_link("cd '${repo_root}' && AETHER_LIB_DIR= ${ae_bin} lib-path 2>/dev/null")
+    if string.length(err) > 0 { return repo_root }
+    deps = _dep_dirs_from_lib_path(out, repo_root, _lib_sep_link())
+    if string.length(deps) == 0 { return repo_root }
+    return string.concat(repo_root, string.concat(_lib_sep_link(), deps))
+}
+
 // `.exe` suffix for native binaries on Windows, "" elsewhere. MinGW gcc and
 // `ae build` both emit <name>.exe; the tools aeb-link invokes (transform-ae,
 // gen-orchestrator, aeb-driver, aetherc) only EXIST and are only RUNNABLE under
@@ -985,7 +1040,12 @@ main() {
     // with lib(). AEB_PROGRAM_LIB holds that one root; lib/aether reads it.
     // Inherited by the orchestrator binary / aeb-driver / make / per-node
     // children through the process env (all spawned via os.system after this).
-    _sl = os.setenv("AEB_PROGRAM_LIB", repo_root)
+    // The project's own Aether packages (`ae add` writes them into aether.toml's
+    // [dependencies]) follow the root. aetherc does not read aether.toml, and an
+    // installed package's module root is what ITS aether.toml says (`modules =
+    // "extra"` in aether-extra-cryptography), not its repo name, so aeb asks `ae`
+    // for the chain rather than reading either file's layout itself.
+    _sl = os.setenv("AEB_PROGRAM_LIB", _program_lib(repo_root, aether_bin))
     // Helper tool paths: suffixless base for `ae build -o` (ae auto-appends
     // .exe on Windows, so an explicit .exe there would double-suffix to
     // .exe.exe), and the .exe-suffixed name for file.exists + invocation.

@@ -2358,8 +2358,11 @@ _run_regen_pass(builder_map: ptr, source_dir: string, target_dir: string, aether
 
     // The node's lib() module-search dirs, so a regen'd module's OWN
     // imports (project modules under those dirs) resolve — the entry
-    // compile already gets these; the closure regen must too.
-    node_lib_flags = _node_lib_flags(builder_map, source_dir)
+    // compile already gets these; the closure regen must too. The project
+    // path (AEB_PROGRAM_LIB: the root, then the packages aether.toml depends
+    // on) comes first, as it does for the entry compile; without it a regen'd
+    // module importing an `ae add`ed package (extra.cryptography...) failed.
+    node_lib_flags = string.concat(_ae_build_lib_flags(os.getenv("AEB_PROGRAM_LIB")), _node_lib_flags(builder_map, source_dir))
 
     // The node's declared caps (caps("net,os,fs")), floored into each
     // auto-detected regen so a module that transitively imports a sibling

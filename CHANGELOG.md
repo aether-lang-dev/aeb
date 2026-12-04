@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Added
+
+- **`bldr.task("name") { inputs(...) outputs(...) step(...) }`: any command,
+  skipped when nothing it declared has changed.** The key covers the input
+  files' content (globs, `**` included), the commands, the build files in the
+  node's directory, and the tasks of its direct deps, so a dep that ran again
+  reruns its dependents. A `touch` does not rerun it; deleting or editing an
+  output does. No outputs, no skip. A failed task is never remembered as
+  done. The telemetry row says `[up-to-date]`. `AEB_NO_UPTODATE=1` runs
+  everything. An input you did not declare cannot rerun a task.
+
+### Fixed
+
+- **A project's Aether packages reach aeb's own aetherc compiles.** Packages
+  added with `ae add` (aether.toml `[dependencies]`) were found by `ae build`
+  but not by the manual aetherc + gcc path (`link_flag`, `extra_source`) or by
+  `regen()`: `unresolved import 'extra.cryptography.legacy.digest'`. aetherc
+  does not read aether.toml, and a package's module root (`modules = "extra"`)
+  need not be its repo name, so aeb asks `ae lib-path` in the project root and
+  adds the package dirs after the root. The cache key hashes them too.
+
 ## v0.350 (2026-12-03)
 
 Needs Aether 0.927.0 or later (was 0.898.0): sealing build files relies on
@@ -81,14 +102,6 @@ authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
 
 ### Added
 
-- **`bldr.task("name") { inputs(...) outputs(...) step(...) }`: any command,
-  skipped when nothing it declared has changed.** The key covers the input
-  files' content (globs, `**` included), the commands, the build files in the
-  node's directory, and the tasks of its direct deps, so a dep that ran again
-  reruns its dependents. A `touch` does not rerun it; deleting or editing an
-  output does. No outputs, no skip. A failed task is never remembered as
-  done. The telemetry row says `[up-to-date]`. `AEB_NO_UPTODATE=1` runs
-  everything. An input you did not declare cannot rerun a task.
 - **`maven.plugin("g:a:v", "goal") { config(...) }`: one Maven plugin goal
   as a step.** aeb writes a throwaway pom holding only that plugin and its
   configuration and runs that one goal, with no lifecycle; the node's place
