@@ -16,6 +16,8 @@
 #   2. regen() of a module that imports the package compiles it (--emit=lib).
 #   3. Editing the package reaches the next build (the cache key hashes it).
 #   4. A project without [dependencies] is untouched (no `ae lib-path`).
+#   5. A declared package that is not installed stops the build, naming it
+#      (fail closed: not a later "unresolved import").
 #
 # Usage: ./itests/aether-package-deps.sh
 # Exit: 0 if every assertion passed; 1 otherwise.
@@ -122,6 +124,12 @@ AE
 ( cd "$P" && HOME="$FH" AETHER_HOME="$AE_ROOT" "$AEB" x/.build.ae ) > "$TMP/out" 2>&1
 if [ "$(cat "$P/target/build/x/lib.txt" 2>/dev/null)" = "$P" ]; then pass "AEB_PROGRAM_LIB is the root alone"
 else fail "AEB_PROGRAM_LIB = '$(cat "$P/target/build/x/lib.txt" 2>/dev/null)'"; show; fi
+
+echo "5. a declared package that is not installed"
+printf '"example.com/me/absent" = "v0.0.1"\n' >> "$W/aether.toml"
+run app/.build.ae; rc=$?
+if [ "$rc" != 0 ] && grep -q "example.com/me/absent" "$TMP/out" && grep -q "declares \[dependencies\]" "$TMP/out"; then pass "exit $rc, names the missing package"
+else fail "exit $rc"; show; fi
 
 echo
 if [ "$FAILURES" -eq 0 ]; then echo "aether-package-deps: all passed"; exit 0; fi

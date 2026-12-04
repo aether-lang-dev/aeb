@@ -232,20 +232,69 @@ _dep_dirs_from_lib_path(out: string, repo_root: string, sep: string) {
 // project's installed dependencies. `ae lib-path` runs only when aether.toml
 // declares [dependencies] (one process, not one per run). AETHER_LIB_DIR is
 // blanked for it, or the caller's own value would come back as a dependency.
-// Any failure (an ae without lib-path, a package not installed) leaves the
-// root alone, as before.
+// Fails closed: when the project declares dependencies and `ae` cannot say
+// where they are (an ae without lib-path, a package not installed: ae prints
+// "Error: dependency ... is not installed" and still exits 0), the build stops
+// here and says so, rather than every compile failing later with "unresolved
+// import".
 _program_lib(repo_root: string, ae_bin: string) {
     if string.length(repo_root) == 0 { return "" }
     toml = string.concat(repo_root, "/aether.toml")
     if file.exists(toml) == 0 { return repo_root }
     text, rerr = io.read_file(toml)
-    if string.length(rerr) > 0 { return repo_root }
+    if string.length(rerr) > 0 {
+        println("aeb: cannot read ${toml}: ${rerr}")
+        exit(1)
+    }
     if string.contains(text, "[dependencies]") == 0 { return repo_root }
-    out, err = _sh_capture_link("cd '${repo_root}' && AETHER_LIB_DIR= ${ae_bin} lib-path 2>/dev/null")
-    if string.length(err) > 0 { return repo_root }
+    out, err = _sh_capture_link("cd '${repo_root}' && AETHER_LIB_DIR= ${ae_bin} lib-path 2>&1; echo \"__aeb_rc=$?\"")
+    problem = _lib_path_problem(out, err)
+    if string.length(problem) > 0 {
+        println("aeb: ${toml} declares [dependencies], and `${ae_bin} lib-path` in ${repo_root} could not resolve them:")
+        println(problem)
+        println("aeb: install them (`ae install`, or `ae add <dep>`), or use an ae that has `ae lib-path`.")
+        exit(1)
+    }
     deps = _dep_dirs_from_lib_path(out, repo_root, _lib_sep_link())
-    if string.length(deps) == 0 { return repo_root }
+    if string.length(deps) == 0 {
+        println("aeb: ${toml} declares [dependencies], but `${ae_bin} lib-path` in ${repo_root} named no dependency directory:")
+        println(out)
+        exit(1)
+    }
     return string.concat(repo_root, string.concat(_lib_sep_link(), deps))
+}
+
+// _lib_path_problem(out, err) — PURE. What went wrong with an `ae lib-path`
+// run whose stderr was merged into out and whose exit status follows as a
+// last line `__aeb_rc=N`; "" when nothing did. A line starting "Error:"
+// counts, with the indented lines after it (ae's "Run:\n    ae add ..."),
+// since ae reports a missing package that way with exit 0.
+_lib_path_problem(out: string, err: string) {
+    if string.length(err) > 0 { return string.concat("  could not run it: ", err) }
+    if string.contains(out, "__aeb_rc=0") == 0 { return string.concat("  it failed:\n", out) }
+    acc = ""
+    in_err = 0
+    rest = out
+    while string.length(rest) > 0 {
+        nl = string.index_of(rest, "\n")
+        line = rest
+        if nl < 0 {
+            rest = ""
+        } else {
+            line = string.substring(rest, 0, nl)
+            rest = string.substring(rest, nl + 1, string.length(rest))
+        }
+        t = string.trim(line)
+        if string.starts_with(t, "Error:") == 1 {
+            in_err = 1
+        } else {
+            if string.starts_with(line, " ") == 0 { in_err = 0 }
+        }
+        if in_err == 1 {
+            if string.length(t) > 0 { acc = string.concat(acc, string.concat("  ", string.concat(t, "\n"))) }
+        }
+    }
+    return acc
 }
 
 // `.exe` suffix for native binaries on Windows, "" elsewhere. MinGW gcc and
