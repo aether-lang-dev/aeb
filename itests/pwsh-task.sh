@@ -73,7 +73,7 @@ if ! command -v pwsh >/dev/null 2>&1; then
 else
     echo "2. runs, then skips"
     run
-    if [ "$(rc)" = 0 ] && grep -qx one "$W/target/build/p/out.txt" 2>/dev/null && grep -qx hi "$W/target/build/p/out.txt"; then pass "ran with env"
+    if [ "$(rc)" = 0 ] && grep -qx onehi "$W/target/build/p/out.txt" 2>/dev/null; then pass "ran with env"
     else fail "first run: exit $(rc), out: $(cat "$W/target/build/p/out.txt" 2>&1)"; show; fi
     run
     if [ "$(rc)" = 0 ] && { grep -q 'task t up to date' "$TMP/out" || logs | grep -q 'task t up to date'; }; then pass "second run up to date"
