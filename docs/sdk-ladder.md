@@ -95,7 +95,8 @@ the other four with `ts`/`javascript`).
 Not languages (no row): `agent`, `approval`, `bldr` (the core API every SDK
 uses), `brew`, `cache`, `container`, `copy`, `fetch`, `meta`,
 `depspec` (what a dep() string names), `mvngraph` (which Maven
-artifacts a classpath holds), `provision`,
+artifacts a classpath holds), `provision`, `pwsh` and `sh` (the shells a task's steps run in:
+aeb's step out to any command),
 `sandbox`, `veto`, `veto_trace_os`, `webhook`.
 
 ## Summary

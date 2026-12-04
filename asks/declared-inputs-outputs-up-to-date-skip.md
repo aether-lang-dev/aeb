@@ -2,9 +2,10 @@
 
 **From:** a review of David Nelson's Casper (`../casper1`, the Boo-scripted
 .NET build tool), 2026-11-19
-**Status:** built 2026-12-04 as `bldr.task(name) { inputs() outputs() step() }`
-(the builder is `task`, not `step`: bldr already had a `step(cmd)` setter,
-which a task reuses for its commands). Two differences from the sketch: the
+**Status:** built 2026-12-04 as `sh.task(name) { inputs() outputs() step() }`,
+with `pwsh.task` the same in PowerShell: the module names the shell, and the
+skip itself is `bldr._task_run`, shared (first spelled `bldr.task`; the builder
+is `task`, not `step`, because `step(cmd)` is the setter for its commands). Two differences from the sketch: the
 key hashes every dot-prefixed `.ae` file in the node's directory rather than
 the node's own file (the context does not record which file it came from; a
 sibling edit reruns it, the safe direction), and toolchain identity is not in

@@ -48,7 +48,7 @@ the two in step.)
 | Build-graph topology | ✓ File-based DAG via `dep("path")`, scanned without compilation. |
 | Multi-language polyglot | ✓ One SDK per language under `lib/`; the full list, and which steps each one does itself versus hands to the language's own build tool, is in the [SDK ladder](docs/sdk-ladder.md). |
 | Cross-language FFI artifacts | ✓ JNI / cdylib / shared-lib handoff wired (Java→Rust, Java→Go, C#→Rust, Python→Rust, …). |
-| Local incremental cache | ✓ Content-addressed (sha256), whole-module. Wired into `aether`, `java`, `kotlin`, `scala`, `groovy`, `clojure` (only `compile` with `main_ns`), `maven`, `go`, `rust` (only the single cdylib), `dotnet` (not test projects) and `ts` (`ts.tsc` and `ts.tsc_files`, not `mocha`). The other SDKs (`c`, `cpp`, `zig`, `swift`, `nim`, `d`, `crystal`, `javascript`, `pnpm`, `jest`, `webpack`, `angular`, ...) do not use it; see the [ladder](docs/sdk-ladder.md). Any command, in any SDK or none: `bldr.task("x") { inputs(...) outputs(...) step(...) }` is skipped when its inputs, commands, build file and upstream tasks are unchanged and its outputs are as it left them (`itests/declared-task-up-to-date.sh`). |
+| Local incremental cache | ✓ Content-addressed (sha256), whole-module. Wired into `aether`, `java`, `kotlin`, `scala`, `groovy`, `clojure` (only `compile` with `main_ns`), `maven`, `go`, `rust` (only the single cdylib), `dotnet` (not test projects) and `ts` (`ts.tsc` and `ts.tsc_files`, not `mocha`). The other SDKs (`c`, `cpp`, `zig`, `swift`, `nim`, `d`, `crystal`, `javascript`, `pnpm`, `jest`, `webpack`, `angular`, ...) do not use it; see the [ladder](docs/sdk-ladder.md). Any command, in any SDK or none: `sh.task("x") { inputs(...) outputs(...) step(...) }` (or `pwsh.task`) is skipped when its inputs, commands, build file and upstream tasks are unchanged and its outputs are as it left them (`itests/declared-task-up-to-date.sh`). |
 | Affected-target detection | ✓ `aeb --since <ref>` builds only impacted targets; `--print-affected` lists them. |
 | Dependency resolution (transitive) | ◐ aeb's own resolver covers Maven only (`lib/maven` and `aeb mvn add`, on `aeb-resolve.jar`); the JVM SDKs use it. Rust crates.io closures are resolved once by `cargo metadata` at `aeb cargo add` and then built by aeb with rustc. npm/pnpm, NuGet and Python are delegated to `pnpm`/`npm`, `dotnet build` restore and `pip install`. See the [ladder](docs/sdk-ladder.md). |
 | Build graph visualisation | ✓ `aeb --graph` (DOT / Mermaid). |
@@ -652,17 +652,18 @@ nothing.
 Note `run_post_build()` is called by *your* build file, not by the SDK —
 which keeps the SDKs unaware of it and the feature opt-in.
 
-### Any command, skipped when up to date (`bldr.task`)
+### Any command, skipped when up to date (`sh.task`, `pwsh.task`)
 
 A command that is not one of the SDKs' own builders still gets a skip if it
-says what it reads and what it writes:
+says what it reads and what it writes. The module is the shell the steps run
+in:
 
 ```aether
-import bldr
+import sh
 
 aeb(cap) {
     bldr.build() {
-        bldr.task("tool") {
+        sh.task("tool") {
             inputs("src/**/*.c")             // globs; ** spans directories
             inputs("Makefile")
             outputs("{target_dir}/tool")
@@ -677,7 +678,10 @@ The second build prints `task tool up to date` and the row says
 mtime), when the command or the build file changes, when an output is
 deleted or edited, or when a task in a dep ran again. A task with no outputs
 always runs, and a failed one is never remembered as done.
-`AEB_NO_UPTODATE=1` runs every task. The catch is the usual one: a file the
+`AEB_NO_UPTODATE=1` runs every task. Repeated `step(...)` calls run in order
+as one unit: in one `/bin/sh` joined with `&&` for `sh.task`; for
+`pwsh.task`, as a `.ps1` run by `pwsh -File` that stops at a failing cmdlet
+or at a program's non-zero exit (`pwsh` must be on PATH). The catch is the usual one: a file the
 command reads but you did not declare cannot rerun it.
 
 ### Named target sets (`.presubmit.ae`)

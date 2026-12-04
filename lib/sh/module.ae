@@ -1,0 +1,67 @@
+// lib/sh — a step out to any command, in POSIX sh, skipped when up to date.
+//
+//   import sh
+//   aeb(cap) {
+//       bldr.build() {
+//           sh.task("protos") {
+//               inputs("schema/**/*.proto")
+//               outputs("{target_dir}/gen/api.pb.go")
+//               step("protoc -I schema --go_out='{target_dir}/gen' schema/api/*.proto")
+//               step("gofmt -w '{target_dir}/gen'")
+//           }
+//       }
+//   }
+//
+// aeb's escape to a tool it has no SDK for. The steps run in the node's
+// directory, in one /bin/sh, joined with `&&`: a cd or an export in one step
+// holds for the next, and the first that fails stops the task. What makes it
+// skippable (the key, the stamp, the [up-to-date] row) is bldr._task_run,
+// shared with the other shell modules (lib/pwsh); see the note above it in
+// lib/bldr. The steps are POSIX sh: /bin/sh is dash on Debian, so no
+// pipefail and no bash arrays.
+
+import std.string
+import std.list
+import std.map
+import bldr
+
+// inputs(pattern) — a file or glob the task reads. `*` stays within one
+// directory, `**` spans directories. Relative to the node's dir.
+inputs(_ctx: ptr, pattern: string) {
+    bldr._task_list_add(_ctx, "task_inputs", pattern)
+}
+
+// outputs(path) — a file the task writes. With none, the task always runs.
+outputs(_ctx: ptr, file_path: string) {
+    bldr._task_list_add(_ctx, "task_outputs", file_path)
+}
+
+// step(cmd) — one command. Repeatable; the steps run in order.
+step(_ctx: ptr, cmd: string) {
+    bldr._task_list_add(_ctx, "proc_steps", cmd)
+}
+
+// env(K, V) — exported before the first step (V single-quoted).
+env(_ctx: ptr, k: string, v: string) {
+    bldr._task_list_add(_ctx, "proc_env", "${k}='${v}'")
+}
+
+// task_cmd(dir, envs, steps) — PURE: the one sh command line for a task:
+// `cd "<dir>" && export K='V' && step1 && step2`.
+task_cmd(dir: string, envs: ptr, steps: ptr) {
+    return bldr._project_run_cmd(dir, envs, steps)
+}
+
+builder task(name: string): int {
+    return _task_node(builder_context(), _builder, name)
+}
+
+_task_node(ctx: ptr, bm: ptr, name: string) {
+    if ctx == 0 { return 0 }
+    steps = bldr._task_steps(ctx, bm, name, "sh.task")
+    if steps == null { return 1 }
+    source_dir = bldr._get(ctx, "source_dir")
+    target_dir = bldr._get(ctx, "target_dir")
+    cmd = bldr._task_dirs(task_cmd(source_dir, bldr._task_env(bm), steps), source_dir, target_dir)
+    return bldr._task_run(ctx, bm, name, cmd, cmd)
+}

@@ -1,0 +1,39 @@
+// Tests for the shell modules' pure pieces: how sh.task joins its steps and
+// the script pwsh.task writes.
+import std.spec
+import std.string
+import std.list
+import sh
+import pwsh
+
+main() {
+    fw = spec.init()
+
+    spec.describe(fw, "sh.task_cmd") {
+        spec.it("cds, exports, then joins the steps with &&") callback {
+            envs = list.new()
+            _a = list.add(envs, "K='v'")
+            steps = list.new()
+            _b = list.add(steps, "protoc a")
+            _c = list.add(steps, "gofmt b")
+            spec.assert_str_eq(sh.task_cmd("/w", envs, steps), "cd \"/w\" && export K='v' && protoc a && gofmt b", "joined")
+        }
+    }
+
+    spec.describe(fw, "pwsh.script_text") {
+        spec.it("stops on cmdlet errors and on each native exit code") callback {
+            envs = list.new()
+            _a = list.add(envs, "K='v'")
+            steps = list.new()
+            _b = list.add(steps, "Copy-Item a b")
+            _c = list.add(steps, "signtool sign b")
+            want = "$ErrorActionPreference = 'Stop'\n$env:K='v'\n$global:LASTEXITCODE = 0\nCopy-Item a b\nif ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n$global:LASTEXITCODE = 0\nsigntool sign b\nif ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
+            spec.assert_str_eq(pwsh.script_text(envs, steps), want, "script")
+        }
+        spec.it("runs the script file in the node's dir") callback {
+            spec.assert_str_eq(pwsh.run_cmd("/w", "/w/t/.task-x.ps1"), "cd \"/w\" && pwsh -NoProfile -NonInteractive -File \"/w/t/.task-x.ps1\"", "run")
+        }
+    }
+
+    spec.run_summary(fw)
+}

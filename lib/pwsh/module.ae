@@ -1,0 +1,110 @@
+// lib/pwsh — a step out to any command, in PowerShell, skipped when up to date.
+//
+//   import pwsh
+//   aeb(cap) {
+//       bldr.build() {
+//           pwsh.task("sign") {
+//               inputs("{target_dir}/app.exe")
+//               outputs("{target_dir}/signed/app.exe")
+//               step("Copy-Item '{target_dir}/app.exe' '{target_dir}/signed/app.exe'")
+//               step("signtool sign /a '{target_dir}/signed/app.exe'")
+//           }
+//       }
+//   }
+//
+// The same grammar as sh.task (inputs, outputs, step, env), and the same
+// up-to-date skip (bldr._task_run). The steps are written, in order, to
+// <target_dir>/.task-<name>.ps1 and run by `pwsh -NoProfile -NonInteractive
+// -File` in the node's directory, so quoting is PowerShell's alone: the
+// script never passes through sh or cmd.exe.
+//
+// Stopping on failure is not PowerShell's default, so the script says so:
+// $ErrorActionPreference = 'Stop' stops on a failing cmdlet, and after each
+// step a native program's non-zero exit ends the script with that code
+// ($LASTEXITCODE is reset before each step, so an earlier one cannot leak
+// into a later check). That works on every pwsh, not only the 7.4+ that
+// honours $PSNativeCommandUseErrorActionPreference. `pwsh` must be on PATH;
+// Windows PowerShell 5 (powershell.exe) is not used.
+
+import std.string
+import std.list
+import std.map
+import std.os
+import std.io
+import bldr
+
+// inputs(pattern) — a file or glob the task reads. `*` stays within one
+// directory, `**` spans directories. Relative to the node's dir.
+inputs(_ctx: ptr, pattern: string) {
+    bldr._task_list_add(_ctx, "task_inputs", pattern)
+}
+
+// outputs(path) — a file the task writes. With none, the task always runs.
+outputs(_ctx: ptr, file_path: string) {
+    bldr._task_list_add(_ctx, "task_outputs", file_path)
+}
+
+// step(cmd) — one PowerShell statement or pipeline. Repeatable; in order.
+step(_ctx: ptr, cmd: string) {
+    bldr._task_list_add(_ctx, "proc_steps", cmd)
+}
+
+// env(K, V) — set as $env:K before the first step (V single-quoted).
+env(_ctx: ptr, k: string, v: string) {
+    bldr._task_list_add(_ctx, "proc_env", "${k}='${v}'")
+}
+
+// script_text(envs, steps) — PURE: the .ps1 a task runs. envs holds
+// `K='V'` fragments (as env() stores them).
+script_text(envs: ptr, steps: ptr) {
+    out = "$ErrorActionPreference = 'Stop'\n"
+    i = 0
+    while i < list.size(envs) {
+        e, _ = list.get_string(envs, i)
+        out = string.concat(out, string.concat(string.concat("$env:", e), "\n"))
+        i = i + 1
+    }
+    j = 0
+    while j < list.size(steps) {
+        st, _ = list.get_string(steps, j)
+        out = string.concat(out, "$global:LASTEXITCODE = 0\n")
+        out = string.concat(out, string.concat(st, "\n"))
+        out = string.concat(out, "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n")
+        j = j + 1
+    }
+    return out
+}
+
+// run_cmd(dir, script) — PURE: the command that runs the script in dir.
+run_cmd(dir: string, script: string) {
+    return "cd \"${dir}\" && pwsh -NoProfile -NonInteractive -File \"${script}\""
+}
+
+builder task(name: string): int {
+    return _task_node(builder_context(), _builder, name)
+}
+
+_task_node(ctx: ptr, bm: ptr, name: string) {
+    if ctx == 0 { return 0 }
+    steps = bldr._task_steps(ctx, bm, name, "pwsh.task")
+    if steps == null { return 1 }
+    mod_dir = bldr._get(ctx, "module_dir")
+    p = os.which("pwsh")
+    if string.length(p) == 0 {
+        println("${mod_dir}: pwsh.task(\"${name}\") needs pwsh (PowerShell 7) on PATH")
+        bldr.fail(ctx, "pwsh.task ${name}: no pwsh on PATH")
+        return 1
+    }
+    source_dir = bldr._get(ctx, "source_dir")
+    target_dir = bldr._get(ctx, "target_dir")
+    bldr._mkdirs(target_dir)
+    text = bldr._task_dirs(script_text(bldr._task_env(bm), steps), source_dir, target_dir)
+    script = "${target_dir}/.task-${name}.ps1"
+    werr = io.write_file(script, text)
+    if string.length(werr) > 0 {
+        println("${mod_dir}: pwsh.task(\"${name}\"): cannot write ${script}: ${werr}")
+        bldr.fail(ctx, "pwsh.task ${name}: cannot write its script")
+        return 1
+    }
+    return bldr._task_run(ctx, bm, name, text, run_cmd(source_dir, script))
+}

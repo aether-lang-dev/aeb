@@ -4,8 +4,10 @@
 
 ### Added
 
-- **`bldr.task("name") { inputs(...) outputs(...) step(...) }`: any command,
-  skipped when nothing it declared has changed.** The key covers the input
+- **`sh.task("name") { inputs(...) outputs(...) step(...) }`: any command,
+  skipped when nothing it declared has changed.** `pwsh.task` is the same
+  with PowerShell steps (a `.ps1` that stops at a failing cmdlet or a
+  program's non-zero exit; needs `pwsh` on PATH). The key covers the input
   files' content (globs, `**` included), the commands, the build files in the
   node's directory, and the tasks of its direct deps, so a dep that ran again
   reruns its dependents. A `touch` does not rerun it; deleting or editing an

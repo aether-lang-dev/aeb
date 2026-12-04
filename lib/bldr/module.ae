@@ -3091,7 +3091,7 @@ step(_ctx: ptr, cmd: string) {
 
 // ---- Declared tasks: an up-to-date skip for any command ----
 //
-//   bldr.task("tool") {
+//   sh.task("tool") {               // or pwsh.task, ...: the module is the shell
 //       inputs("src/**/*.c")        // globs, relative to the node's dir (or
 //                                   // absolute; {source_dir}/{target_dir} work)
 //       inputs("Makefile")
@@ -3100,33 +3100,30 @@ step(_ctx: ptr, cmd: string) {
 //                                   // env(K, V) and {source_dir}/{target_dir} apply
 //   }
 //
-// The task runs its steps when its block closes, unless it is up to date:
-// it declared at least one output, its key is the one recorded after its
-// last successful run, and every output still has the content recorded
-// then. Casper's InputFiles/OutputFiles, Gradle's up-to-date check, keyed
-// on content rather than mtime so a `touch`, a checkout or a CI clone does
-// not rerun it. asks/declared-inputs-outputs-up-to-date-skip.md.
+// The shell modules (lib/sh, lib/pwsh) own the setters and how steps are
+// joined and run; _task_run below owns everything else, once. A task runs
+// its steps when its block closes, unless it is up to date: it declared at
+// least one output, its key is the one recorded after its last successful
+// run, and every output still has the content recorded then. Casper's
+// InputFiles/OutputFiles, Gradle's up-to-date check, keyed on content rather
+// than mtime so a `touch`, a checkout or a CI clone does not rerun it.
+// asks/declared-inputs-outputs-up-to-date-skip.md.
 //
 // The key is a sha256 over: each input file (sorted, path and content
-// hash), the step commands and env, every build file in the node's
-// directory (editing the node reruns it), and the task stamps its direct
-// deps published (a dep's task that ran again reruns this one). A dep that
-// is not a task is not seen: name the files you use from it as inputs.
+// hash), the task's command text (its shell's whole script: the steps, env
+// and prologue), every build file in the node's directory (editing the node
+// reruns it), and the task stamps its direct deps published (a dep's task
+// that ran again reruns this one). A dep that is not a task is not seen:
+// name the files you use from it as inputs.
 //
-// Fail toward running: a literal input that does not exist, or a stamp that
-// does not parse, means the task runs. A failed run deletes the stamp, so a
-// failure is never remembered as up to date. No outputs: always runs.
-// AEB_NO_UPTODATE=1 runs every task. The node's telemetry row says
-// [up-to-date] when every task in it was skipped.
+// A literal input that does not exist, or a stamp that does not parse,
+// means the task runs. A failed run deletes the stamp, so a failure is never
+// remembered as up to date. No outputs: always runs. AEB_NO_UPTODATE=1 runs
+// every task. The node's telemetry row says [up-to-date] when every task in
+// it was skipped.
 //
 // The known risk: an input you did not declare cannot rerun the task.
 
-inputs(_ctx: ptr, pattern: string) {
-    _task_list_add(_ctx, "task_inputs", pattern)
-}
-outputs(_ctx: ptr, file_path: string) {
-    _task_list_add(_ctx, "task_outputs", file_path)
-}
 _task_list_add(ctx: ptr, k: string, v: string) {
     if map.has(ctx, k) == 0 { _e = map.put(ctx, k, list.new()) }
     l, _ = map.get(ctx, k)
@@ -3314,25 +3311,41 @@ _hash_listed(base: string, rels: string) {
     return out, 1
 }
 
-builder task(name: string): int {
-    return _task_node(builder_context(), _builder, name)
+// _task_steps(ctx, bm, name, mod) — the task's steps and env, or null after
+// failing the node when it has no step. mod names the caller ("sh.task").
+_task_steps(ctx: ptr, bm: ptr, name: string, mod: string) {
+    if bm == null || map.has(bm, "proc_steps") == 0 {
+        mod_dir = _get(ctx, "module_dir")
+        println("${mod_dir}: ${mod}(\"${name}\") has no step(...) to run")
+        fail(ctx, "${mod} ${name}: no step")
+        return null
+    }
+    steps, _ = map.get(bm, "proc_steps")
+    return steps
 }
 
-_task_node(ctx: ptr, bm: ptr, name: string) {
+// _task_env(bm) — the env(K, V) fragments (`K='V'`), possibly empty.
+_task_env(bm: ptr) {
+    if bm != null && map.has(bm, "proc_env") == 1 {
+        envs, _ = map.get(bm, "proc_env")
+        return envs
+    }
+    return list.new()
+}
+
+// _task_run(ctx, bm, name, key_cmd, run_cmd) — run a declared task unless it
+// is up to date. key_cmd is everything the shell will execute (the joined
+// steps, or the whole script a shell module wrote), already expanded for
+// {source_dir}/{target_dir}; run_cmd is what _sh runs. They are the same
+// string for sh; pwsh runs a script file, so its run_cmd names the file and
+// its key_cmd is the file's content.
+_task_run(ctx: ptr, bm: ptr, name: string, key_cmd: string, run_cmd: string) {
     if ctx == 0 { return 0 }
     mod_dir = _get(ctx, "module_dir")
     source_dir = _get(ctx, "source_dir")
     target_dir = _get(ctx, "target_dir")
     _mkdirs(target_dir)
-    if bm == null || map.has(bm, "proc_steps") == 0 {
-        println("${mod_dir}: task(\"${name}\") has no step(...) to run")
-        fail(ctx, "task ${name}: no step")
-        return 1
-    }
-    steps, _ = map.get(bm, "proc_steps")
-    envs = list.new()
-    if map.has(bm, "proc_env") == 1 { envs, _ = map.get(bm, "proc_env") }
-    cmd = _task_dirs(_project_run_cmd(source_dir, envs, steps), source_dir, target_dir)
+    cmd = key_cmd
 
     // Key: inputs, the command, the build files beside this node, deps' stamps.
     ok = 1
@@ -3406,7 +3419,7 @@ _task_node(ctx: ptr, bm: ptr, name: string) {
 
     _rm = fs.remove_tree(stamp_path)
     println("${mod_dir}: task ${name}")
-    rc = _sh(cmd)
+    rc = _sh(run_cmd)
     if rc != 0 {
         println("${mod_dir}: task ${name} FAILED (exit ${rc})")
         fail(ctx, "task ${name} exited ${rc}")

@@ -305,11 +305,15 @@ jobs:
       # source_root(). SKIPs without mvn, protoc or the network.
       - name: a Maven plugin goal as a step
         run: itests/maven-plugin-step.sh
-      # bldr.task: a command with declared inputs and outputs is skipped when
+      # sh.task: a command with declared inputs and outputs is skipped when
       # nothing it declared changed; a dep's rerun reruns its dependents;
       # make, sequential and native schedulers agree.
       - name: declared tasks are skipped when up to date
         run: itests/declared-task-up-to-date.sh
+      # pwsh.task: the same skip with PowerShell steps; stops at a failing
+      # cmdlet or native exit; fails naming pwsh when it is missing.
+      - name: PowerShell tasks
+        run: itests/pwsh-task.sh
       # `ae add`ed packages (aether.toml [dependencies]) are on the path of
       # aeb's own aetherc compiles (manual path, regen), via `ae lib-path`.
       - name: a project's Aether packages reach aetherc

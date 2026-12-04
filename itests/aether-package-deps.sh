@@ -112,10 +112,10 @@ mkdir -p "$P/x"
 ( cd "$P" && git init -q . 2>/dev/null )
 printf '[package]\nname = "plain"\n' > "$P/aether.toml"
 cat > "$P/x/.build.ae" <<'AE'
-import bldr
+import sh
 aeb(cap) {
     bldr.build() {
-        bldr.task("env") {
+        sh.task("env") {
             step("printf '%s' \"$AEB_PROGRAM_LIB\" > '{target_dir}/lib.txt'")
         }
     }

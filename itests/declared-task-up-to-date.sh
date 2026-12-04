@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# itests/declared-task-up-to-date.sh — bldr.task: a command with declared
+# itests/declared-task-up-to-date.sh — sh.task: a command with declared
 # inputs and outputs is skipped when nothing it declared has changed
 # (asks/declared-inputs-outputs-up-to-date-skip.md).
 #
@@ -46,10 +46,10 @@ echo undeclared > "$W/gen/notes.md"
 
 gen_node() {
 cat > "$W/gen/.build.ae" <<AE
-import bldr
+import sh
 aeb(cap) {
     bldr.build() {
-        bldr.task("cat") {
+        sh.task("cat") {
             inputs("src/*.txt")
             outputs("{target_dir}/all.txt")
             step("cat src/*.txt notes.md > '{target_dir}/all.txt' && echo gen >> '$RAN'")
@@ -60,11 +60,11 @@ AE
 }
 gen_node
 cat > "$W/use/.build.ae" <<AE
-import bldr
+import sh
 aeb(cap) {
     bldr.build() {
         dep("gen/.build.ae")
-        bldr.task("copy") {
+        sh.task("copy") {
             outputs("{target_dir}/use.txt")
             step("cp '{source_dir}/../target/build/gen/all.txt' '{target_dir}/use.txt' && echo use >> '$RAN'")
         }
@@ -72,10 +72,10 @@ aeb(cap) {
 }
 AE
 cat > "$W/bad/.build.ae" <<AE
-import bldr
+import sh
 aeb(cap) {
     bldr.build() {
-        bldr.task("boom") {
+        sh.task("boom") {
             outputs("{target_dir}/never.txt")
             step("echo bad >> '$RAN' && exit 3")
         }
@@ -83,10 +83,10 @@ aeb(cap) {
 }
 AE
 cat > "$W/always/.build.ae" <<AE
-import bldr
+import sh
 aeb(cap) {
     bldr.build() {
-        bldr.task("ping") {
+        sh.task("ping") {
             inputs("../gen/src/a.txt")
             step("echo always >> '$RAN'")
         }
