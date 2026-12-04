@@ -271,7 +271,7 @@ in step when a dimension's status changes.)
 | Build-graph topology               | Real DAG, statically extractable, greppable                     | ✓ Done. File-based DAG via `dep("path")` lines, scanned without compilation.            |
 | Multi-language polyglot            | First-class for >=5 languages, real cross-language deps         | ✓ Done. One SDK per language under `lib/`; the full list and each SDK's own-versus-delegated steps are in `docs/sdk-ladder.md`.   |
 | Cross-language FFI artifacts       | JNI / cdylib / shared-library handoff between SDKs              | ✓ Done. Java→Rust (JNI), Java→Kotlin, Java→Go (.so), TS→Go, C#→Rust, Python→Rust (ctypes) all wired.    |
-| Local incremental cache            | Skip work when inputs unchanged                                 | ✓ Content-addressed cache (`lib/cache`, sha256+zlib) wired into: maven, aether, java, kotlin, scala, groovy, ts (`ts.tsc` and `ts.tsc_files`; not `mocha`), dotnet (not test projects), go, rust (the single cargo cdylib; `rust.rustc` per crate), clojure (`compile` with `main_ns` only). Not wired into c, cpp, zig, swift, nim, d, crystal, javascript, pnpm, jest, webpack, angular or the rest; see `docs/sdk-ladder.md`. `lib/python` is n/a by design (venv non-portable). Shared helpers in `lib/bldr`; per-SDK `_cache_key_for_*` tested by `tests/test_*_cache.ae`. Also: aeb-link reuses each build file's compiled form and the linked orchestrator (`tools/aebfe`, keyed on aetherc's `--emit-deps`). Remote cache: see the next row. |
+| Local incremental cache            | Skip work when inputs unchanged                                 | ✓ Content-addressed cache (`lib/cache`, sha256+zlib) wired into: maven, aether, java, kotlin, scala, groovy, ts (`ts.tsc` and `ts.tsc_files`; not `mocha`), dotnet (not test projects), go, rust (the single cargo cdylib; `rust.rustc` per crate), clojure (`compile` with `main_ns` only). Not wired into c, cpp, zig, swift, nim, d, crystal, javascript, pnpm, jest, webpack, angular or the rest; see `docs/sdk-ladder.md`. `lib/python` is n/a by design (venv non-portable). Shared helpers in `lib/bldr`; per-SDK `_cache_key_for_*` tested by `tests/test_*_cache.ae`. Also: aeb-link reuses each build file's compiled form and the linked orchestrator (`tools/aebfe`, keyed on aetherc's `--emit-deps`). Remote cache: see the next row. Any command, in any SDK or none: `bldr.task("x") { inputs(...) outputs(...) step(...) }` is skipped when its inputs, commands, build file and upstream tasks are unchanged and its outputs are as it left them (`itests/declared-task-up-to-date.sh`). |
 | Remote build cache                 | Share artifacts across machines (Bazel, Gradle, Turborepo)      | ◐ Partial. `AEB_REMOTE_CACHE_URL` puts a shared store behind the local one (`lib/cache`): a local miss pulls from it, a put pushes to it, the same zlib blobs under the same sha256 sharding, and a remote failure never fails a build (`AEB_REMOTE_CACHE_MODE` off/read/write/readwrite). Shipped backend: a shared FILESYSTEM root (`file:///…` or a path: NFS, a CI volume, a bind mount), like Bazel's `--disk_cache`; `tests/test_remote_cache_roundtrip.ae`. `http(s)://` URLs are recognised but not wired (they no-op). |
 | Affected-target detection          | `git diff` → reverse-dep walk → only-build-changed              | ✓ Done. `aeb --since <ref>` builds only targets impacted by changes; `aeb --print-affected <ref>` lists them. Source-to-target ownership: nearest enclosing dir with a build file. |
 | Hermetic toolchains                | Pinned compiler/runtime per build, downloaded if missing        | ✗ Uses whatever's on `PATH` (selects, never provisions). Deliberate divergence — see `docs/comparisons/aeb-vs-bazel.md` (hermeticity tier) + `docs/design/toolchain-selection-and-locks.md`. |
@@ -473,6 +473,17 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   builder map and call these helpers to lower them into shell
   statements. The shell-quoting traps are nontrivial — read the
   docstrings before adding a new caller.
+- `lib/bldr/module.ae` `bldr.task(name) { inputs(..) outputs(..) step(..) }`
+  — **an up-to-date skip for any command (2026-12-04)**,
+  `asks/declared-inputs-outputs-up-to-date-skip.md`. Key = sha256 over the
+  input files' content (segment-wise globs: `*` stays in one dir, `**` spans
+  dirs; std's `string.glob_match` lets `*` cross `/`, so it is used per
+  segment only), the commands and env, every `.*.ae` in the node's dir, and
+  the `task_stamps` artifact of each direct dep. Stamp
+  `<target_dir>/.task-<name>.stamp` = key + output hashes, written only after
+  success. Telemetry `[up-to-date]` via `_record_cache`. Not done: the
+  `bldr.up_to_date()` guard for inline Aether, and wiring the uncached SDKs
+  (c, cpp, zig, ...) and `maven.plugin` through the same helper.
 - `lib/<lang>/module.ae` — language SDKs (the full list, with what
   each does itself versus delegates, is `docs/sdk-ladder.md`). Bash (test runner — note the builder is `bash.run`, not
   `bash.script`: a builder must not share a name with a function in

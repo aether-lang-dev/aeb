@@ -81,6 +81,14 @@ authority) directly must declare it in its entrypoint: `aeb(cap, os) {`.
 
 ### Added
 
+- **`bldr.task("name") { inputs(...) outputs(...) step(...) }`: any command,
+  skipped when nothing it declared has changed.** The key covers the input
+  files' content (globs, `**` included), the commands, the build files in the
+  node's directory, and the tasks of its direct deps, so a dep that ran again
+  reruns its dependents. A `touch` does not rerun it; deleting or editing an
+  output does. No outputs, no skip. A failed task is never remembered as
+  done. The telemetry row says `[up-to-date]`. `AEB_NO_UPTODATE=1` runs
+  everything. An input you did not declare cannot rerun a task.
 - **`maven.plugin("g:a:v", "goal") { config(...) }`: one Maven plugin goal
   as a step.** aeb writes a throwaway pom holding only that plugin and its
   configuration and runs that one goal, with no lifecycle; the node's place

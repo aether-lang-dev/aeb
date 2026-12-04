@@ -26,6 +26,7 @@ import std.dir
 import std.zip
 import std.strarr
 import std.strbuilder
+import std.cryptography
 import mvngraph
 import depspec
 
@@ -3086,6 +3087,397 @@ step(_ctx: ptr, cmd: string) {
         _a = list.add(l, cmd)
         _p = map.put(_ctx, "proc_steps", l)
     }
+}
+
+// ---- Declared tasks: an up-to-date skip for any command ----
+//
+//   bldr.task("tool") {
+//       inputs("src/**/*.c")        // globs, relative to the node's dir (or
+//                                   // absolute; {source_dir}/{target_dir} work)
+//       inputs("Makefile")
+//       outputs("bin/tool")         // files the task writes
+//       step("make tool")           // the command(s), run in the node's dir;
+//                                   // env(K, V) and {source_dir}/{target_dir} apply
+//   }
+//
+// The task runs its steps when its block closes, unless it is up to date:
+// it declared at least one output, its key is the one recorded after its
+// last successful run, and every output still has the content recorded
+// then. Casper's InputFiles/OutputFiles, Gradle's up-to-date check, keyed
+// on content rather than mtime so a `touch`, a checkout or a CI clone does
+// not rerun it. asks/declared-inputs-outputs-up-to-date-skip.md.
+//
+// The key is a sha256 over: each input file (sorted, path and content
+// hash), the step commands and env, every build file in the node's
+// directory (editing the node reruns it), and the task stamps its direct
+// deps published (a dep's task that ran again reruns this one). A dep that
+// is not a task is not seen: name the files you use from it as inputs.
+//
+// Fail toward running: a literal input that does not exist, or a stamp that
+// does not parse, means the task runs. A failed run deletes the stamp, so a
+// failure is never remembered as up to date. No outputs: always runs.
+// AEB_NO_UPTODATE=1 runs every task. The node's telemetry row says
+// [up-to-date] when every task in it was skipped.
+//
+// The known risk: an input you did not declare cannot rerun the task.
+
+inputs(_ctx: ptr, pattern: string) {
+    _task_list_add(_ctx, "task_inputs", pattern)
+}
+outputs(_ctx: ptr, file_path: string) {
+    _task_list_add(_ctx, "task_outputs", file_path)
+}
+_task_list_add(ctx: ptr, k: string, v: string) {
+    if map.has(ctx, k) == 0 { _e = map.put(ctx, k, list.new()) }
+    l, _ = map.get(ctx, k)
+    _a = list.add(l, string.concat(v, ""))
+}
+
+// _path_glob_match(pattern, rel) — pure: does the relative path match the
+// pattern, segment by segment? `*` and `?` stay within one segment (unlike
+// string.glob_match, whose `*` crosses `/`); `**` matches zero or more whole
+// segments. Tested in tests/test_bldr_task.ae.
+_path_glob_match(pattern: string, rel: string) -> int {
+    ps = string.split(pattern, "/")
+    xs = string.split(rel, "/")
+    r = _seg_match(ps, 0, string.array_size(ps), xs, 0, string.array_size(xs))
+    string.array_free(ps)
+    string.array_free(xs)
+    return r
+}
+_seg_match(ps: ptr, pi: int, pn: int, xs: ptr, xi: int, xn: int) -> int {
+    if pi == pn {
+        if xi == xn { return 1 }
+        return 0
+    }
+    p = string.array_get(ps, pi)
+    if string.equals(p, "**") == 1 {
+        // zero segments, or one more and stay on **
+        if _seg_match(ps, pi + 1, pn, xs, xi, xn) == 1 { return 1 }
+        if xi < xn { return _seg_match(ps, pi, pn, xs, xi + 1, xn) }
+        return 0
+    }
+    if xi == xn { return 0 }
+    if string.glob_match(p, string.array_get(xs, xi)) == 0 { return 0 }
+    return _seg_match(ps, pi + 1, pn, xs, xi + 1, xn)
+}
+
+// _task_abs(base, r) — r if absolute, else base/r. (path.join does not let
+// an absolute right side win.)
+_task_abs(base: string, r: string) -> string {
+    if string.length(r) > 0 && string.substring(r, 0, 1) == "/" { return r }
+    return path.join(base, r)
+}
+
+// _task_dirs(s, source_dir, target_dir) — pure: {source_dir}/{target_dir}.
+_task_dirs(s: string, source_dir: string, target_dir: string) -> string {
+    return string.replace_all(string.replace_all(s, "{source_dir}", source_dir), "{target_dir}", target_dir)
+}
+
+// _has_wildcard(s) — pure.
+_has_wildcard(s: string) -> int {
+    if string.index_of(s, "*") >= 0 { return 1 }
+    if string.index_of(s, "?") >= 0 { return 1 }
+    if string.index_of(s, "[") >= 0 { return 1 }
+    return 0
+}
+
+// _task_expand(base, pattern) — the files a pattern names, relative to base,
+// newline-joined, unsorted; and 1, or 0 when a literal path does not exist
+// (the caller then runs the task). A pattern with no wildcard is that one
+// file. Otherwise every file under the pattern's literal prefix that
+// _path_glob_match accepts.
+_task_expand(base: string, pattern: string) {
+    if _has_wildcard(pattern) == 0 {
+        if file.exists(_task_abs(base, pattern)) == 1 { return pattern, 1 }
+        return "", 0
+    }
+    segs = string.split(pattern, "/")
+    n = string.array_size(segs)
+    prefix = ""
+    i = 0
+    stop = 0
+    while i < n && stop == 0 {
+        sg = string.array_get(segs, i)
+        if _has_wildcard(sg) == 1 { stop = 1 } else {
+            if string.length(sg) > 0 {
+                if string.length(prefix) > 0 { prefix = string.concat(prefix, "/") }
+                prefix = string.concat(prefix, sg)
+            }
+            i = i + 1
+        }
+    }
+    string.array_free(segs)
+    root = base
+    if string.substring(pattern, 0, 1) == "/" {
+        root = string.concat("/", prefix)
+        base = ""
+    } else {
+        if string.length(prefix) > 0 { root = path.join(base, prefix) }
+    }
+    if dir.exists(root) == 0 { return "", 1 }
+    all = fs.find_ext(root, "")
+    lines = string.split(all, "\n")
+    ln = string.array_size(lines)
+    out = ""
+    bl = string.length(base) + 1
+    if string.length(base) == 0 { bl = 0 }
+    j = 0
+    while j < ln {
+        f = string.trim(string.array_get(lines, j))
+        if string.length(f) > bl {
+            rel = string.substring(f, bl, string.length(f))
+            if _path_glob_match(pattern, rel) == 1 {
+                if string.length(out) > 0 { out = string.concat(out, "\n") }
+                out = string.concat(out, rel)
+            }
+        }
+        j = j + 1
+    }
+    string.array_free(lines)
+    return out, 1
+}
+
+// _sort_unique_lines(text) — pure: newline-joined lines sorted, duplicates
+// and blanks dropped. Insertion sort; a task names tens of files, not tens
+// of thousands.
+_sort_unique_lines(text: string) -> string {
+    parts = string.split(text, "\n")
+    n = string.array_size(parts)
+    sa = strarr.new()
+    i = 0
+    while i < n {
+        s = string.trim(string.array_get(parts, i))
+        if string.length(s) > 0 { strarr.push_copy(sa, s) }
+        i = i + 1
+    }
+    string.array_free(parts)
+    m = strarr.size(sa)
+    a = 1
+    while a < m {
+        cur = strarr.get(sa, a)
+        b = a - 1
+        done = 0
+        while b >= 0 && done == 0 {
+            if string.compare(strarr.get(sa, b), cur) > 0 {
+                strarr.set(sa, b + 1, strarr.get(sa, b))
+                b = b - 1
+            } else { done = 1 }
+        }
+        strarr.set(sa, b + 1, cur)
+        a = a + 1
+    }
+    out = ""
+    prev = ""
+    k = 0
+    while k < m {
+        s = strarr.get(sa, k)
+        if k == 0 || string.equals(s, prev) == 0 {
+            if string.length(out) > 0 { out = string.concat(out, "\n") }
+            out = string.concat(out, s)
+        }
+        prev = s
+        k = k + 1
+    }
+    strarr.free(sa)
+    return out
+}
+
+// _task_key_text(name, cmd, inputs_hashed, build_files_hashed, dep_stamps)
+// — pure: the text the key is the sha256 of. Each part is already sorted
+// and newline-joined by the caller. Tested in tests/test_bldr_task.ae.
+_task_key_text(name: string, cmd: string, inputs_hashed: string, build_files_hashed: string, dep_stamps: string) -> string {
+    t = "aeb-task v1\nname ${name}\ncmd ${cmd}\n-- inputs\n${inputs_hashed}\n-- build files\n${build_files_hashed}\n-- deps\n${dep_stamps}\n"
+    return t
+}
+
+// _hash_listed(base, rels) — "rel\tsha256" per line for each file; "" and 0
+// when one cannot be hashed.
+_hash_listed(base: string, rels: string) {
+    if string.length(rels) == 0 { return "", 1 }
+    parts = string.split(rels, "\n")
+    n = string.array_size(parts)
+    out = ""
+    ok = 1
+    i = 0
+    while i < n && ok == 1 {
+        r = string.array_get(parts, i)
+        h, herr = cryptography.sha256_file(_task_abs(base, r))
+        if string.length(herr) > 0 || string.length(h) == 0 { ok = 0 } else {
+            if string.length(out) > 0 { out = string.concat(out, "\n") }
+            out = string.concat(out, string.concat(string.concat(r, "\t"), h))
+        }
+        i = i + 1
+    }
+    string.array_free(parts)
+    if ok == 0 { return "", 0 }
+    return out, 1
+}
+
+builder task(name: string): int {
+    return _task_node(builder_context(), _builder, name)
+}
+
+_task_node(ctx: ptr, bm: ptr, name: string) {
+    if ctx == 0 { return 0 }
+    mod_dir = _get(ctx, "module_dir")
+    source_dir = _get(ctx, "source_dir")
+    target_dir = _get(ctx, "target_dir")
+    _mkdirs(target_dir)
+    if bm == null || map.has(bm, "proc_steps") == 0 {
+        println("${mod_dir}: task(\"${name}\") has no step(...) to run")
+        fail(ctx, "task ${name}: no step")
+        return 1
+    }
+    steps, _ = map.get(bm, "proc_steps")
+    envs = list.new()
+    if map.has(bm, "proc_env") == 1 { envs, _ = map.get(bm, "proc_env") }
+    cmd = _task_dirs(_project_run_cmd(source_dir, envs, steps), source_dir, target_dir)
+
+    // Key: inputs, the command, the build files beside this node, deps' stamps.
+    ok = 1
+    globbed = ""
+    if map.has(bm, "task_inputs") == 1 {
+        il, _ = map.get(bm, "task_inputs")
+        i = 0
+        while i < list.size(il) {
+            pat0, _ = list.get_string(il, i)
+            pat = _task_dirs(pat0, source_dir, target_dir)
+            files, eok = _task_expand(source_dir, pat)
+            if eok == 0 {
+                println("${mod_dir}: task ${name}: input ${pat} does not exist; it runs")
+                ok = 0
+            }
+            if string.length(files) > 0 {
+                if string.length(globbed) > 0 { globbed = string.concat(globbed, "\n") }
+                globbed = string.concat(globbed, files)
+            }
+            i = i + 1
+        }
+    }
+    in_hashed, hok = _hash_listed(source_dir, _sort_unique_lines(globbed))
+    if hok == 0 { ok = 0 }
+    bf_hashed, bok = _hash_listed(source_dir, _sort_unique_lines(_task_build_files(source_dir)))
+    if bok == 0 { ok = 0 }
+    dep_stamps = ""
+    dl, _ = map.get(ctx, "deps")
+    d = 0
+    while d < list.size(dl) {
+        dm, _ = list.get_string(dl, d)
+        st = string.trim(_read_dep_artifact(ctx, dm, "task_stamps"))
+        if string.length(st) > 0 {
+            dep_stamps = string.concat(string.concat(dep_stamps, string.concat(dm, "\n")), string.concat(st, "\n"))
+        }
+        d = d + 1
+    }
+    key, kerr = cryptography.sha256_hex(string.bytes(_task_key_text(name, cmd, in_hashed, bf_hashed, dep_stamps)))
+    if string.length(kerr) > 0 { ok = 0 }
+
+    outs = ""
+    if map.has(bm, "task_outputs") == 1 {
+        ol, _ = map.get(bm, "task_outputs")
+        o = 0
+        while o < list.size(ol) {
+            op0, _ = list.get_string(ol, o)
+            op = _task_dirs(op0, source_dir, target_dir)
+            if string.length(outs) > 0 { outs = string.concat(outs, "\n") }
+            outs = string.concat(outs, op)
+            o = o + 1
+        }
+    }
+    outs = _sort_unique_lines(outs)
+    stamp_path = path.join(target_dir, ".task-${name}.stamp")
+
+    forced = 0
+    nu = os.getenv("AEB_NO_UPTODATE")
+    if string.length(nu) > 0 && string.equals(nu, "1") == 1 { forced = 1 }
+    if ok == 1 && forced == 0 && string.length(outs) > 0 {
+        stored, rerr = io.read_file(stamp_path)
+        if string.length(rerr) == 0 && string.length(stored) > 0 {
+            now_outs, ook = _hash_listed(source_dir, outs)
+            if ook == 1 && string.equals(string.trim(stored), string.trim(string.concat(string.concat(key, "\n"), now_outs))) == 1 {
+                println("${mod_dir}: task ${name} up to date")
+                _task_publish(ctx, name, key)
+                _task_outcome(ctx, "up-to-date")
+                return 0
+            }
+        }
+    }
+
+    _rm = fs.remove_tree(stamp_path)
+    println("${mod_dir}: task ${name}")
+    rc = _sh(cmd)
+    if rc != 0 {
+        println("${mod_dir}: task ${name} FAILED (exit ${rc})")
+        fail(ctx, "task ${name} exited ${rc}")
+        return 1
+    }
+    if string.length(outs) > 0 {
+        out_hashed, wok = _hash_listed(source_dir, outs)
+        if wok == 0 {
+            println("${mod_dir}: task ${name}: a declared output was not written: ${string.replace_all(outs, "\n", ", ")}")
+            fail(ctx, "task ${name}: declared output missing")
+            return 1
+        }
+        if ok == 1 {
+            _w = io.write_file(stamp_path, string.concat(string.concat(string.concat(key, "\n"), out_hashed), "\n"))
+        }
+    }
+    _task_publish(ctx, name, key)
+    _task_outcome(ctx, "ran")
+    return 0
+}
+
+// _task_build_files(dir) — the dot-prefixed .ae files in dir (shallow),
+// relative, newline-joined.
+_task_build_files(source_dir: string) -> string {
+    all = _glob_lines("${source_dir}/.*.ae")
+    if string.length(all) == 0 { return "" }
+    parts = string.split(all, "\n")
+    n = string.array_size(parts)
+    out = ""
+    i = 0
+    while i < n {
+        f = string.array_get(parts, i)
+        sl = _last_slash(f)
+        b = f
+        if sl >= 0 { b = string.substring(f, sl + 1, string.length(f)) }
+        if string.length(out) > 0 { out = string.concat(out, "\n") }
+        out = string.concat(out, b)
+        i = i + 1
+    }
+    string.array_free(parts)
+    return out
+}
+
+// _task_publish(ctx, name, key) — add "name key" to this node's task_stamps
+// artifact, which dependents fold into their own keys.
+_task_publish(ctx: ptr, name: string, key: string) {
+    if map.has(ctx, "_task_stamps") == 0 { _e = map.put(ctx, "_task_stamps", list.new()) }
+    l, _ = map.get(ctx, "_task_stamps")
+    _a = list.add(l, string.concat(string.concat(name, " "), key))
+    text = ""
+    i = 0
+    while i < list.size(l) {
+        s, _ = list.get_string(l, i)
+        if string.length(text) > 0 { text = string.concat(text, "\n") }
+        text = string.concat(text, s)
+        i = i + 1
+    }
+    _write_artifact(ctx, "task_stamps", text)
+}
+
+// _task_outcome(ctx, o) — the node's telemetry row says up-to-date only
+// while every task in it so far was skipped; one that ran makes it "ran"
+// (rendered as a miss: work was done).
+_task_outcome(ctx: ptr, o: string) {
+    if string.equals(o, "up-to-date") == 1 {
+        if map.has(ctx, "_task_ran") == 0 { _record_cache(ctx, "up-to-date") }
+        return 0
+    }
+    _e = map.put(ctx, "_task_ran", "1")
+    _record_cache(ctx, "miss")
+    return 0
 }
 
 // _project_run_cmd(absdir, env_pairs, steps) — pure: assemble the

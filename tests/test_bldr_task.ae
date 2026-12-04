@@ -1,0 +1,63 @@
+// Tests for bldr.task's pure pieces: the segment-wise glob, the sorted input
+// list, the key text, and the path helpers.
+import std.spec
+import std.string
+import bldr(_path_glob_match, _sort_unique_lines, _task_key_text, _task_dirs, _task_abs, _has_wildcard)
+
+main() {
+    fw = spec.init()
+
+    spec.describe(fw, "_path_glob_match") {
+        spec.it("* stays within one directory") callback {
+            spec.assert_eq(_path_glob_match("src/*.c", "src/x.c"), 1, "same dir")
+            spec.assert_eq(_path_glob_match("src/*.c", "src/a/y.c"), 0, "not a subdir")
+        }
+        spec.it("** matches zero or more directories") callback {
+            spec.assert_eq(_path_glob_match("src/**/*.c", "src/x.c"), 1, "zero")
+            spec.assert_eq(_path_glob_match("src/**/*.c", "src/a/b/z.c"), 1, "two")
+            spec.assert_eq(_path_glob_match("src/**/*.c", "src/a/b/w.h"), 0, "wrong ext")
+            spec.assert_eq(_path_glob_match("**", "a/b"), 1, "everything")
+        }
+        spec.it("a literal is itself") callback {
+            spec.assert_eq(_path_glob_match("Makefile", "Makefile"), 1, "same")
+            spec.assert_eq(_path_glob_match("Makefile", "src/Makefile"), 0, "deeper")
+        }
+    }
+
+    spec.describe(fw, "_sort_unique_lines") {
+        spec.it("sorts, drops blanks and duplicates") callback {
+            spec.assert_str_eq(_sort_unique_lines("b\na\n\nb\nc"), "a\nb\nc", "sorted unique")
+            spec.assert_str_eq(_sort_unique_lines(""), "", "empty")
+        }
+    }
+
+    spec.describe(fw, "_task_key_text") {
+        spec.it("holds every part, labelled") callback {
+            t = _task_key_text("gen", "cd x && make", "a.c\th1", ".build.ae\th2", "dep\ngen k")
+            spec.assert_contains(t, "name gen", "name")
+            spec.assert_contains(t, "cmd cd x && make", "cmd")
+            spec.assert_contains(t, "-- inputs\na.c\th1", "inputs")
+            spec.assert_contains(t, "-- build files\n.build.ae\th2", "build files")
+            spec.assert_contains(t, "-- deps\ndep\ngen k", "deps")
+        }
+        spec.it("changes when the command does") callback {
+            spec.assert_false(string.equals(_task_key_text("g", "make a", "", "", ""), _task_key_text("g", "make b", "", "", "")) == 1, "cmd in key")
+        }
+    }
+
+    spec.describe(fw, "paths") {
+        spec.it("{source_dir} and {target_dir}") callback {
+            spec.assert_str_eq(_task_dirs("{target_dir}/o:{source_dir}/i", "/s", "/t"), "/t/o:/s/i", "dirs")
+        }
+        spec.it("an absolute path wins over the base") callback {
+            spec.assert_str_eq(_task_abs("/base", "/abs/x"), "/abs/x", "abs")
+            spec.assert_str_eq(_task_abs("/base", "rel/x"), "/base/rel/x", "rel")
+        }
+        spec.it("wildcards") callback {
+            spec.assert_eq(_has_wildcard("a/*.c"), 1, "star")
+            spec.assert_eq(_has_wildcard("a/b.c"), 0, "none")
+        }
+    }
+
+    return spec.run_summary(fw)
+}
