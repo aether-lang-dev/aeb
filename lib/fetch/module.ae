@@ -42,6 +42,7 @@
 // bob's machine without re-hitting the URL.
 
 import bldr
+import cache
 import std.string
 import std.io
 import std.os
@@ -61,7 +62,7 @@ import std.cryptography
 // collapses the need-vs-want-with-cache dance (download the artifact, verify its
 // sha256, skip when a cached copy already matches) that every such node
 // otherwise hand-rolls. PURE Aether stdlib — http.client (redirect-following),
-// cryptography.sha256_file, fs — NO shelled curl / wget / sha256sum. Unlike the
+// cache.hash_file, fs — NO shelled curl / wget / sha256sum. Unlike the
 // fetch.file BUILDER (a node that takes a LITERAL sha and shells curl/sha256sum),
 // this is a plain helper callable inline from a build block, and the checksum can
 // come from a runtime-fetched .sha256 SIDECAR.
@@ -96,7 +97,7 @@ _fetch_verified(url: string, sha256_source: string, dest: string) -> (string, st
         if string.length(want) == 0 {
             return dest, ""
         }
-        have, _he = cryptography.sha256_file(dest)
+        have, _he = cache.hash_file(dest)
         if string.equals(have, want) == 1 {
             return dest, ""
         }
@@ -111,7 +112,7 @@ _fetch_verified(url: string, sha256_source: string, dest: string) -> (string, st
 
     // Verify (when a checksum is published).
     if string.length(want) > 0 {
-        got, _ge = cryptography.sha256_file(dest)
+        got, _ge = cache.hash_file(dest)
         if string.equals(got, want) == 0 {
             // Remove the bad blob so a later run doesn't trust it.
             _rf = fs.remove_tree(dest)

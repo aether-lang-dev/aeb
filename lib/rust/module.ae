@@ -2559,7 +2559,7 @@ _crate_source(name: string, ver: string, sha: string, token: string) {
             if bldr._sh("curl -fsSL '${crates_io_url(name, ver)}' -o '${tmp}' 2>/dev/null") == 0 { got = 1 }
         }
         if got == 0 { return "" }
-        actual, _es = cryptography.sha256_file(tmp)
+        actual, _es = cache.hash_file(tmp)
         if string.equals(actual, sha) == 0 {
             println("rust: ${name}-${ver}.crate does not match its sha256 (${actual}, pinned ${sha})")
             _rm2 = fs.remove_tree(tmp)

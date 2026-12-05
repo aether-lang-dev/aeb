@@ -26,6 +26,7 @@ import std.map
 import std.os
 import std.fs
 import std.cryptography
+import cache
 
 _str_at(m: ptr, k: string) {
     if map.has(m, k) == 0 { return "" }
@@ -215,7 +216,7 @@ main() {
     spec.describe(fw, "_fetch_verified (offline paths)") {
         spec.it("cached file with a matching literal sha skips (no network)") callback {
             _m = os.system("rm -rf /tmp/fvtest && mkdir -p /tmp/fvtest && printf 'ENGINE' > /tmp/fvtest/a")
-            want, _we = cryptography.sha256_file("/tmp/fvtest/a")
+            want, _we = cache.hash_file("/tmp/fvtest/a")
             // URL is bogus — a matching cached copy must NOT be fetched.
             d, e = _fetch_verified("http://0.0.0.0:1/nope", want, "/tmp/fvtest/a")
             spec.assert_str_eq(e, "", "match → no error, no fetch")

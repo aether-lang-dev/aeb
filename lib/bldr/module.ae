@@ -29,6 +29,7 @@ import std.strbuilder
 import std.cryptography
 import mvngraph
 import depspec
+import cache
 
 // --- Session (shared across all modules in one build) ---
 
@@ -3299,7 +3300,7 @@ _hash_listed(base: string, rels: string) {
     i = 0
     while i < n && ok == 1 {
         r = string.array_get(parts, i)
-        h, herr = cryptography.sha256_file(_task_abs(base, r))
+        h, herr = cache.hash_file(_task_abs(base, r))
         if string.length(herr) > 0 || string.length(h) == 0 { ok = 0 } else {
             if string.length(out) > 0 { out = string.concat(out, "\n") }
             out = string.concat(out, string.concat(string.concat(r, "\t"), h))

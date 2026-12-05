@@ -185,7 +185,7 @@ Grammar: aether.program, aether.program_test, aether.driver_test, aether.csrc, a
 | aether | compile | aeb | lib/aether/module.ae:1981 | `${_link_cc()}` | aether.program (manual link) |
 | aether | compile | aeb | lib/aether/module.ae:1863 | `${aetherc} --emit=lib` | aether regen (manual path) |
 | aether | test | aeb | lib/aether/module.ae:3754 | `test_run_cmd` | aether.program_test |
-| aether | package | aeb | lib/aether/module.ae:3647 | `cryptography.sha256_file` | aether.emit_binary_package |
+| aether | package | aeb | lib/aether/module.ae:3647 | `cache.hash_file` | aether.emit_binary_package |
 | aether | coverage | delegated | lib/aether/module.ae:1690 | `AEB_COVERAGE` | aether.program (ae build --coverage) |
 | aether | incremental | delegated | lib/aether/module.ae:1765 | `${ae_bin} build` | aether.program (default shell-out) |
 | aether | cache | yes | lib/aether/module.ae:2708 | `cache.available` | aether.program (manual path) |
@@ -393,7 +393,7 @@ Grammar: java.javac, java.javac_test, java.junit, java.junit5, java.java_main, j
 | java | test | aeb | lib/java/module.ae:1766 | `-ea` | java.java_main |
 | java | test | delegated | lib/java/module.ae:614 | `"test"` | java.mvn_project |
 | java | resolve | aeb | lib/java/module.ae:1277 | `maven.classpath(ctx)` | java.javac |
-| java | resolve | aeb | lib/maven/module.ae:649 | `cryptography.sha256_file` | java.jar_pinned (maven._resolve_pinned_jar) |
+| java | resolve | aeb | lib/maven/module.ae:649 | `cache.hash_file` | java.jar_pinned (maven._resolve_pinned_jar) |
 | java | package | aeb | lib/java/module.ae:1243 | `jar --create` | java.package_jar |
 | java | package | aeb | lib/java/module.ae:2075 | `jar cfM` | java.shade |
 | java | package | aeb | lib/java/module.ae:2075 | `jar cfM` | java.thin_jar |
