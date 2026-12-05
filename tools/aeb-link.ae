@@ -193,10 +193,11 @@ _lib_sep_link() {
     return ":"
 }
 
-// _dep_dirs_from_lib_path(out, repo_root, sep) — PURE. From what `ae lib-path`
-// printed in the project root, the dependency dirs, joined with sep: each
-// absolute line that is not the root itself. The relative entries (the
-// project's `lib`) are already searched, being under the root.
+// _dep_dirs_from_lib_path(out, repo_root, sep) — from what `ae lib-path`
+// printed in the project root, the search directories after the root itself,
+// joined with sep. A relative line is relative to the root (a [patch]
+// override prints `../fakeguest`). Only lines naming an existing directory
+// count: ae's notes ("Overriding x -> y", "Error: ...") share the output.
 _is_abs_link(p: string) {
     if string.starts_with(p, "/") == 1 { return 1 }
     if string.length(p) >= 3 {
@@ -218,10 +219,12 @@ _dep_dirs_from_lib_path(out: string, repo_root: string, sep: string) {
             rest = string.substring(rest, nl + 1, string.length(rest))
         }
         line = string.trim(line)
-        if _is_abs_link(line) == 1 {
-            if line != repo_root {
+        if string.length(line) > 0 {
+            d = line
+            if _is_abs_link(line) == 0 { d = string.concat(repo_root, string.concat("/", line)) }
+            if d != repo_root && dir.exists(d) == 1 {
                 if string.length(acc) > 0 { acc = string.concat(acc, sep) }
-                acc = string.concat(acc, line)
+                acc = string.concat(acc, d)
             }
         }
     }
