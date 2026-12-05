@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.351 (2026-12-05)
 
 ### Added
 
@@ -14,6 +14,13 @@
   output does. No outputs, no skip. A failed task is never remembered as
   done. The telemetry row says `[up-to-date]`. `AEB_NO_UPTODATE=1` runs
   everything. An input you did not declare cannot rerun a task.
+
+### Changed
+
+- **Aether 0.967.0 is now the minimum and the version aeb fetches**
+  (`AETHER_PIN` and `AETHER_FETCH`, both from 0.927.0 / 0.962.0). aeb hashes
+  files with `cache.hash_file` now, since 0.967.0 removed
+  `cryptography.sha256_file`.
 
 ### Fixed
 
