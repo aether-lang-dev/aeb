@@ -332,12 +332,6 @@ _include_flags(opts: ptr) {
 // separated absolute paths) so a later link step — in this module
 // or another — can consume it.
 
-// Has any source in `srcs` (paths relative to source_dir) been
-// modified since `ts_file` was written? Returns 1 if a rebuild is
-// needed (ts_file missing, or any source newer). Unlike
-// bldr._needs_rebuild this checks the *actual resolved sources*,
-// so it sees files in subdirectories (src/foo.c), which a shallow
-// source_dir/* glob would miss.
 // Module name from a trimmed `import ...` line: `import a.b (x, y)` -> a.b.
 _c_import_name(line: string) {
     rest = string.trim(string.substring(line, 7, string.length(line)))
@@ -420,23 +414,31 @@ _c_add_import_closure(source_dir: string, entry: string, out: ptr) {
     }
 }
 
-_sources_changed(source_dir: string, srcs: ptr, ts_file: string) {
-    if file.exists(ts_file) == 0 {
-        return 1
-    }
-    ts = fs.file_mtime(ts_file)
-    n = list.size(srcs)
+// _c_lines(l) — a list's entries, one a line (for an up-to-date key).
+_c_lines(l: ptr) {
+    out = ""
     i = 0
-    while i < n {
-        rel, _ = list.get_string(srcs, i)
+    while i < list.size(l) {
+        e, _ = list.get_string(l, i)
+        out = string.concat(out, string.concat(e, "\n"))
         i = i + 1
-        full = rel
-        if bldr._is_abs_path_bldr(rel) == 0 { full = path.join(source_dir, rel) }
-        if fs.file_mtime(full) > ts {
-            return 1
-        }
     }
-    return 0
+    return out
+}
+
+// _c_inputs(srcs) — what an up-to-date key hashes for a C step: the sources
+// named, and every header under the node's dir (a header edit must rebuild;
+// a dependency's generated headers come in through its stamp).
+_c_inputs(srcs: ptr) {
+    out = list.new()
+    i = 0
+    while i < list.size(srcs) {
+        e, _ = list.get_string(srcs, i)
+        _a = list.add(out, e)
+        i = i + 1
+    }
+    _h = list.add(out, "**/*.h")
+    return out
 }
 
 builder compile(): int {
@@ -461,9 +463,17 @@ builder compile(): int {
         return 1
     }
 
-    ts_file = path.join(obj_dir, ".timestamp")
-    if _sources_changed(source_dir, srcs, ts_file) == 0 {
-        println("${mod_dir}: skipping C compile (not changed)")
+    objs_l = list.new()
+    oi = 0
+    while oi < n {
+        osrc, _ = list.get_string(srcs, oi)
+        _ol = list.add(objs_l, path.join(obj_dir, string.concat(_strip_ext(path.basename(osrc)), ".o")))
+        oi = oi + 1
+    }
+    ukey, uok = bldr._uptodate_key(ctx, "c.compile", "cd ${source_dir} && ${compiler} ${cflags}${inc_flags} -c\n${_c_lines(srcs)}", _c_inputs(srcs))
+    uouts = bldr._uptodate_outs(ctx, objs_l)
+    if bldr._uptodate_check(ctx, "c.compile", ukey, uok, uouts) == 1 {
+        bldr._write_artifact(ctx, "c_objects", string.trim(_c_lines(objs_l)))
         return 0
     }
 
@@ -491,8 +501,7 @@ builder compile(): int {
     }
 
     bldr._write_artifact(ctx, "c_objects", objects)
-    _ets = io.write_file(ts_file, "")
-    return 0
+    return bldr._uptodate_record(ctx, "c.compile", ukey, uok, uouts)
 }
 
 // --- builder: aether_objects -----------------------------------------
@@ -531,9 +540,23 @@ builder aether_objects(): int {
         return 1
     }
 
-    ts_file = path.join(gen_dir, ".timestamp")
-    if _sources_changed(source_dir, ae_srcs, ts_file) == 0 {
-        println("${mod_dir}: skipping Aether codegen (not changed)")
+    // Each source's project-import closure is an input: editing an
+    // imported module changes the generated C.
+    ae_in = list.new()
+    gos = list.new()
+    ai = 0
+    while ai < n {
+        aer, _ = list.get_string(ae_srcs, ai)
+        _ai = list.add(ae_in, aer)
+        _c_add_import_closure(source_dir, aer, ae_in)
+        _go = list.add(gos, path.join(gen_dir, string.concat(_gen_stem(aer), "_gen.o")))
+        ai = ai + 1
+    }
+    ukey, uok = bldr._uptodate_key(ctx, "c.aether_objects", "${_aetherc_env(_builder)}${_aetherc_bin(_builder)} --emit=lib${_with_flag(_builder)}\n${compiler} ${cflags}${_aether_incs(_builder)}\n${_c_lines(ae_srcs)}", ae_in)
+    uouts = bldr._uptodate_outs(ctx, gos)
+    if bldr._uptodate_check(ctx, "c.aether_objects", ukey, uok, uouts) == 1 {
+        bldr._write_artifact(ctx, "c_objects", string.trim(_c_lines(gos)))
+        bldr._write_artifact(ctx, "c_needs_aether_runtime", "1")
         return 0
     }
 
@@ -579,8 +602,7 @@ builder aether_objects(): int {
 
     bldr._write_artifact(ctx, "c_objects", objects)
     bldr._write_artifact(ctx, "c_needs_aether_runtime", "1")
-    _ets = io.write_file(ts_file, "")
-    return 0
+    return bldr._uptodate_record(ctx, "c.aether_objects", ukey, uok, uouts)
 }
 
 // Compile + emit-codegen + link a C tool binary from a builder's
@@ -728,9 +750,26 @@ builder generated_header(): int {
         aci = aci + 1
         list.add(all_srcs, ap)
     }
-    ts_file = path.join(inc_out, ".timestamp")
-    if _sources_changed(source_dir, all_srcs, ts_file) == 0 {
-        println("${mod_dir}: skipping generated header (tool unchanged)")
+    aci2 = 0
+    while aci2 < acn {
+        ap2, _ = list.get_string(ae_chk, aci2)
+        _c_add_import_closure(source_dir, ap2, all_srcs)
+        aci2 = aci2 + 1
+    }
+    hdr_outs = list.new()
+    hparts = string.split(headers_raw, "\n")
+    hpi = 0
+    while hpi < string.array_size(hparts) {
+        hh = string.array_get(hparts, hpi)
+        if string.length(hh) > 0 { _ho = list.add(hdr_outs, path.join(inc_out, hh)) }
+        hpi = hpi + 1
+    }
+    string.array_free(hparts)
+    gh_cmd = "${_cc_of(_builder)} ${_opt_str(_builder, "c_cflags")}${_include_flags(_builder)} ${_opt_str(_builder, "c_link_flags")}\n${_aetherc_env(_builder)}${_aetherc_bin(_builder)}${_with_flag(_builder)}\nemit ${args_raw}\nheaders ${headers_raw}\n"
+    ukey, uok = bldr._uptodate_key(ctx, "c.generated_header", gh_cmd, _c_inputs(all_srcs))
+    uouts = bldr._uptodate_outs(ctx, hdr_outs)
+    if bldr._uptodate_check(ctx, "c.generated_header", ukey, uok, uouts) == 1 {
+        bldr._write_artifact(ctx, "c_header_dirs", inc_out)
         return 0
     }
 
@@ -791,8 +830,7 @@ builder generated_header(): int {
 
     // Publish the include dir so a dependent c.program can -I it.
     bldr._write_artifact(ctx, "c_header_dirs", inc_out)
-    _ets = io.write_file(ts_file, "")
-    return 0
+    return bldr._uptodate_record(ctx, "c.generated_header", ukey, uok, uouts)
 }
 
 // --- builder: program ------------------------------------------------
@@ -835,15 +873,14 @@ builder program(): int {
     // c.compile target, or lib/aether codegen output).
     dep_objs = _collect_dep_objects(ctx)
 
-    // Rebuild when any resolved source — C or Aether — changed, or
-    // the binary is missing. (dep-object changes are caught by the
+    // Up to date unless a resolved source — C or Aether — changed, the
+    // command changed, a dependency rebuilt, or the binary moved. (dep-object changes are caught by the
     // depended-on module's own rebuild check.)
     //
-    // The timestamp is per OUTPUT: a node whose output_file() depends on
-    // the environment (a test build and a release build of one program)
-    // otherwise shares one stamp, and the second output is skipped as
-    // "not changed" after the first one links.
-    ts_file = path.join(bin_dir, string.concat(".timestamp-", out_name))
+    // The stamp is per OUTPUT: a node whose output_file() depends on the
+    // environment (a test build and a release build of one program)
+    // otherwise shares one, and the second output is skipped after the
+    // first one links.
     change_set = _expand_sources(source_dir, _opt_str(_builder, "c_sources"))
     ae_for_check = _expand_sources(source_dir, _opt_str(_builder, "c_aether_sources"))
     ci = 0
@@ -876,11 +913,25 @@ builder program(): int {
         psi = psi + 1
         _ps = list.add(change_set, psrc)
     }
-    if file.exists(out_path) == 1 {
-        if _sources_changed(source_dir, change_set, ts_file) == 0 {
-            println("${mod_dir}: skipping C program link (not changed)")
-            return 0
-        }
+    // A dependency's objects are inputs too, by content.
+    dop = string.split(string.trim(dep_objs), " ")
+    dpi = 0
+    while dpi < string.array_size(dop) {
+        dpo = string.trim(string.array_get(dop, dpi))
+        if string.length(dpo) > 0 { _dpa = list.add(change_set, dpo) }
+        dpi = dpi + 1
+    }
+    string.array_free(dop)
+    step_name = string.concat("c.program-", out_name)
+    prog_cmd = "cd ${source_dir} && ${compiler} ${cflags}${inc_flags}\nlink ${link_flags} -o ${out_path}\n${_aetherc_env(_builder)}${_aetherc_bin(_builder)}${_with_flag(_builder)}\n${_c_lines(change_set)}"
+    ukey, uok = bldr._uptodate_key(ctx, step_name, prog_cmd, _c_inputs(change_set))
+    out_l = list.new()
+    _oa = list.add(out_l, out_path)
+    uouts = bldr._uptodate_outs(ctx, out_l)
+    if bldr._uptodate_check(ctx, step_name, ukey, uok, uouts) == 1 {
+        bldr._write_artifact(ctx, "c_binary", out_path)
+        bldr._write_artifact(ctx, "program_binary", out_path)
+        return 0
     }
 
     n = list.size(srcs)
@@ -1011,8 +1062,7 @@ builder program(): int {
     // any test runner can locate this binary without knowing it was
     // c.program that built it.
     bldr._write_artifact(ctx, "program_binary", out_path)
-    _ets = io.write_file(ts_file, "")
-    return 0
+    return bldr._uptodate_record(ctx, step_name, ukey, uok, uouts)
 }
 
 // --- builder: tests --------------------------------------------------

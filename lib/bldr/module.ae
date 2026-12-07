@@ -3149,14 +3149,22 @@ _seg_match(ps: ptr, pi: int, pn: int, xs: ptr, xi: int, xn: int) -> int {
         return 0
     }
     p = string.array_get(ps, pi)
+    // As in a shell glob, a wildcard does not match a name starting with
+    // '.' unless the pattern segment itself starts with '.': `**/*.zig`
+    // must not reach into .zig-cache or .git.
     if string.equals(p, "**") == 1 {
         // zero segments, or one more and stay on **
         if _seg_match(ps, pi + 1, pn, xs, xi, xn) == 1 { return 1 }
-        if xi < xn { return _seg_match(ps, pi, pn, xs, xi + 1, xn) }
+        if xi < xn {
+            if string.starts_with(string.array_get(xs, xi), ".") == 1 { return 0 }
+            return _seg_match(ps, pi, pn, xs, xi + 1, xn)
+        }
         return 0
     }
     if xi == xn { return 0 }
-    if string.glob_match(p, string.array_get(xs, xi)) == 0 { return 0 }
+    xseg = string.array_get(xs, xi)
+    if string.starts_with(xseg, ".") == 1 && string.starts_with(p, ".") == 0 { return 0 }
+    if string.glob_match(p, xseg) == 0 { return 0 }
     return _seg_match(ps, pi + 1, pn, xs, xi + 1, xn)
 }
 
@@ -3343,31 +3351,66 @@ _task_env(bm: ptr) {
 _task_run(ctx: ptr, bm: ptr, name: string, key_cmd: string, run_cmd: string) {
     if ctx == 0 { return 0 }
     mod_dir = _get(ctx, "module_dir")
+    il = list.new()
+    if map.has(bm, "task_inputs") == 1 { il, _ = map.get(bm, "task_inputs") }
+    ol = list.new()
+    if map.has(bm, "task_outputs") == 1 { ol, _ = map.get(bm, "task_outputs") }
+    key, ok = _uptodate_key(ctx, name, key_cmd, il)
+    outs = _uptodate_outs(ctx, ol)
+    if _uptodate_check(ctx, name, key, ok, outs) == 1 { return 0 }
+    println("${mod_dir}: task ${name}")
+    rc = _sh(run_cmd)
+    if rc != 0 {
+        println("${mod_dir}: task ${name} FAILED (exit ${rc})")
+        fail(ctx, "task ${name} exited ${rc}")
+        return 1
+    }
+    return _uptodate_record(ctx, name, key, ok, outs)
+}
+
+// The up-to-date skip, in three calls, for any builder that runs a command:
+//
+//   key, ok = bldr._uptodate_key(ctx, "compile", cmd, inputs)
+//   outs = bldr._uptodate_outs(ctx, outputs)
+//   if bldr._uptodate_check(ctx, "compile", key, ok, outs) == 1 {
+//       ...publish what the last run published...
+//       return 0
+//   }
+//   ...run cmd; on failure fail the node and return...
+//   return bldr._uptodate_record(ctx, "compile", key, ok, outs)
+//
+// The key is sha256 over: the command text (everything that will run: the
+// compiler, its flags, the sources, the output path), the content of every
+// input (files or globs relative to the node's source dir, `**` spanning
+// dirs; {source_dir}/{target_dir} expanded), every `.*.ae` in the node's dir,
+// and the task_stamps every direct dep published. It is up to date when the
+// stamp <target_dir>/.task-<name>.stamp holds that key and the hashes of the
+// outputs as the last successful run left them. A builder with no outputs
+// is never up to date. AEB_NO_UPTODATE=1 turns the skip off.
+
+// _uptodate_key(ctx, name, cmd, inputs) — the key, and 0 when it could not
+// be formed (an input missing or unreadable): then the step runs and no
+// stamp is written.
+_uptodate_key(ctx: ptr, name: string, cmd: string, inputs: ptr) {
+    mod_dir = _get(ctx, "module_dir")
     source_dir = _get(ctx, "source_dir")
     target_dir = _get(ctx, "target_dir")
-    _mkdirs(target_dir)
-    cmd = key_cmd
-
-    // Key: inputs, the command, the build files beside this node, deps' stamps.
     ok = 1
     globbed = ""
-    if map.has(bm, "task_inputs") == 1 {
-        il, _ = map.get(bm, "task_inputs")
-        i = 0
-        while i < list.size(il) {
-            pat0, _ = list.get_string(il, i)
-            pat = _task_dirs(pat0, source_dir, target_dir)
-            files, eok = _task_expand(source_dir, pat)
-            if eok == 0 {
-                println("${mod_dir}: task ${name}: input ${pat} does not exist; it runs")
-                ok = 0
-            }
-            if string.length(files) > 0 {
-                if string.length(globbed) > 0 { globbed = string.concat(globbed, "\n") }
-                globbed = string.concat(globbed, files)
-            }
-            i = i + 1
+    i = 0
+    while i < list.size(inputs) {
+        pat0, _ = list.get_string(inputs, i)
+        pat = _task_dirs(pat0, source_dir, target_dir)
+        files, eok = _task_expand(source_dir, pat)
+        if eok == 0 {
+            println("${mod_dir}: ${name}: input ${pat} does not exist; it runs")
+            ok = 0
         }
+        if string.length(files) > 0 {
+            if string.length(globbed) > 0 { globbed = string.concat(globbed, "\n") }
+            globbed = string.concat(globbed, files)
+        }
+        i = i + 1
     }
     in_hashed, hok = _hash_listed(source_dir, _sort_unique_lines(globbed))
     if hok == 0 { ok = 0 }
@@ -3386,22 +3429,35 @@ _task_run(ctx: ptr, bm: ptr, name: string, key_cmd: string, run_cmd: string) {
     }
     key, kerr = cryptography.sha256_hex(string.bytes(_task_key_text(name, cmd, in_hashed, bf_hashed, dep_stamps)))
     if string.length(kerr) > 0 { ok = 0 }
+    return key, ok
+}
 
+// _uptodate_outs(ctx, outputs) — the outputs, expanded, sorted, one a line.
+_uptodate_outs(ctx: ptr, outputs: ptr) {
+    source_dir = _get(ctx, "source_dir")
+    target_dir = _get(ctx, "target_dir")
     outs = ""
-    if map.has(bm, "task_outputs") == 1 {
-        ol, _ = map.get(bm, "task_outputs")
-        o = 0
-        while o < list.size(ol) {
-            op0, _ = list.get_string(ol, o)
-            op = _task_dirs(op0, source_dir, target_dir)
-            if string.length(outs) > 0 { outs = string.concat(outs, "\n") }
-            outs = string.concat(outs, op)
-            o = o + 1
-        }
+    o = 0
+    while o < list.size(outputs) {
+        op0, _ = list.get_string(outputs, o)
+        op = _task_dirs(op0, source_dir, target_dir)
+        if string.length(outs) > 0 { outs = string.concat(outs, "\n") }
+        outs = string.concat(outs, op)
+        o = o + 1
     }
-    outs = _sort_unique_lines(outs)
-    stamp_path = path.join(target_dir, ".task-${name}.stamp")
+    return _sort_unique_lines(outs)
+}
 
+// _uptodate_check(ctx, name, key, ok, outs) — 1 when the step may be
+// skipped (it then prints so, publishes its stamp and records
+// [up-to-date]); 0 when it must run (its stale stamp is removed first, so a
+// failed run is never remembered as done).
+_uptodate_check(ctx: ptr, name: string, key: string, ok: int, outs: string) {
+    mod_dir = _get(ctx, "module_dir")
+    source_dir = _get(ctx, "source_dir")
+    target_dir = _get(ctx, "target_dir")
+    _mkdirs(target_dir)
+    stamp_path = path.join(target_dir, ".task-${name}.stamp")
     forced = 0
     nu = os.getenv("AEB_NO_UPTODATE")
     if string.length(nu) > 0 && string.equals(nu, "1") == 1 { forced = 1 }
@@ -3410,27 +3466,30 @@ _task_run(ctx: ptr, bm: ptr, name: string, key_cmd: string, run_cmd: string) {
         if string.length(rerr) == 0 && string.length(stored) > 0 {
             now_outs, ook = _hash_listed(source_dir, outs)
             if ook == 1 && string.equals(string.trim(stored), string.trim(string.concat(string.concat(key, "\n"), now_outs))) == 1 {
-                println("${mod_dir}: task ${name} up to date")
+                println("${mod_dir}: ${name} up to date")
                 _task_publish(ctx, name, key)
                 _task_outcome(ctx, "up-to-date")
-                return 0
+                return 1
             }
         }
     }
-
     _rm = fs.remove_tree(stamp_path)
-    println("${mod_dir}: task ${name}")
-    rc = _sh(run_cmd)
-    if rc != 0 {
-        println("${mod_dir}: task ${name} FAILED (exit ${rc})")
-        fail(ctx, "task ${name} exited ${rc}")
-        return 1
-    }
+    return 0
+}
+
+// _uptodate_record(ctx, name, key, ok, outs) — after a successful run: check
+// every declared output was written (failing the node if not), write the
+// stamp, publish it, record the run. 0, or 1 after failing the node.
+_uptodate_record(ctx: ptr, name: string, key: string, ok: int, outs: string) {
+    mod_dir = _get(ctx, "module_dir")
+    source_dir = _get(ctx, "source_dir")
+    target_dir = _get(ctx, "target_dir")
+    stamp_path = path.join(target_dir, ".task-${name}.stamp")
     if string.length(outs) > 0 {
         out_hashed, wok = _hash_listed(source_dir, outs)
         if wok == 0 {
-            println("${mod_dir}: task ${name}: a declared output was not written: ${string.replace_all(outs, "\n", ", ")}")
-            fail(ctx, "task ${name}: declared output missing")
+            println("${mod_dir}: ${name}: a declared output was not written: ${string.replace_all(outs, "\n", ", ")}")
+            fail(ctx, "${name}: declared output missing")
             return 1
         }
         if ok == 1 {

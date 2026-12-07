@@ -76,7 +76,7 @@ else
     if [ "$(rc)" = 0 ] && grep -qx onehi "$W/target/build/p/out.txt" 2>/dev/null; then pass "ran with env"
     else fail "first run: exit $(rc), out: $(cat "$W/target/build/p/out.txt" 2>&1)"; show; fi
     run
-    if [ "$(rc)" = 0 ] && { grep -q 'task t up to date' "$TMP/out" || logs | grep -q 'task t up to date'; }; then pass "second run up to date"
+    if [ "$(rc)" = 0 ] && { grep -q ': t up to date' "$TMP/out" || logs | grep -q ': t up to date'; }; then pass "second run up to date"
     else fail "second run did not skip"; show; fi
 
     echo "3. a native program's non-zero exit"

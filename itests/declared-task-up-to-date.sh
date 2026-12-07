@@ -112,7 +112,7 @@ expect "both tasks ran" 1 1
 echo "2. second run"
 build
 expect "both skipped" 0 0
-if { grep -q 'task cat up to date' "$TMP/out" || cat "$W"/target/.aeb/logs/*.log 2>/dev/null | grep -q 'task cat up to date'; } && grep -qE 'gen +[0-9.]+s \[up-to-date\]' "$TMP/out"; then pass "says up to date, and telemetry shows [up-to-date]"
+if { grep -q 'cat up to date' "$TMP/out" || cat "$W"/target/.aeb/logs/*.log 2>/dev/null | grep -q 'cat up to date'; } && grep -qE 'gen +[0-9.]+s \[up-to-date\]' "$TMP/out"; then pass "says up to date, and telemetry shows [up-to-date]"
 else fail "no up-to-date in the output or telemetry"; show; fi
 
 echo "3. touch, no content change"

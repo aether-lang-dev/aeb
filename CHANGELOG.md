@@ -2,8 +2,23 @@
 
 ## Unreleased
 
+### Added
+
+- **c, cpp and zig skip a step that is up to date**, with the check
+  `sh.task` uses: the key is the command text, the content of the sources
+  and of every header (or `.zig`) under the node's dir, the build files, and
+  the stamps of the node's dependencies; the outputs must be as the last run
+  left them. `c.compile`, `c.aether_objects`, `c.generated_header`,
+  `c.program`, `cpp.program` and `zig.build_pkg`. c's mtime check is gone: it
+  missed a changed flag, a header, and a rebuilt dependency. The check is
+  now three calls any builder can make (`bldr._uptodate_key`,
+  `_uptodate_check`, `_uptodate_record`). `itests/sdk-up-to-date.sh`.
+
 ### Changed
 
+- **A `*` or `**` in a task input no longer matches a name starting with
+  `.`**, as in a shell glob, so `**/*.zig` stays out of `.zig-cache` and
+  `.git`. Name the dot-dir to reach it (`.cfg/*.toml`).
 - **`regen(...)` works out a module's capabilities over its whole import
   closure.** aetherc's `--emit=lib` gate looks at every import the module
   pulls in, std modules included, and at any `extern` in project code; aeb

@@ -216,11 +216,11 @@ Grammar: c.compile, c.program, c.tests, c.aether_objects, c.generated_header (pl
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| c | compile | aeb | lib/c/module.ae:480 | `${compiler}` | c.compile |
-| c | compile | aeb | lib/c/module.ae:908 | `${compiler}` | c.program |
-| c | test | aeb | lib/c/module.ae:1080 | `bldr._sh(cmd)` | c.tests |
-| c | package | aeb | lib/c/module.ae:1001 | `${compiler}` | c.program |
-| c | incremental | module-only | lib/c/module.ae:465 | `_sources_changed` | c.compile |
+| c | compile | aeb | lib/c/module.ae:473 | `${compiler}` | c.compile |
+| c | compile | aeb | lib/c/module.ae:926 | `${compiler}` | c.program |
+| c | test | aeb | lib/c/module.ae:1130 | `bldr._sh(cmd)` | c.tests |
+| c | package | aeb | lib/c/module.ae:1007 | `${compiler}` | c.program |
+| c | incremental | module-only | lib/c/module.ae:473 | `_uptodate_key` | c.compile |
 
 ### clojure
 
@@ -243,7 +243,7 @@ Grammar: cpp.program, cpp.tests (plus DSL source/include/cxxflag/cxx/std/output)
 |---|---|---|---|---|---|
 | cpp | compile | aeb | lib/cpp/module.ae:138 | `'${cxx}'` | cpp.program |
 | cpp | compile | aeb | lib/cpp/module.ae:186 | `"c++"` | cpp.program |
-| cpp | test | aeb | lib/cpp/module.ae:337 | `_sh_tee` | cpp.tests |
+| cpp | test | aeb | lib/cpp/module.ae:363 | `_sh_tee` | cpp.tests |
 | cpp | package | aeb | lib/cpp/module.ae:138 | `-o '${out}'` | cpp.program |
 
 ### crystal
@@ -638,7 +638,7 @@ Grammar: zig.build_pkg, zig.test, zig.test_existing, zig.consumer_example
 |---|---|---|---|---|---|
 | zig | compile | delegated | lib/zig/module.ae:52 | `build${opt_flag}` | zig.build_pkg |
 | zig | test | delegated | lib/zig/module.ae:57 | `build test` | zig.test |
-| zig | test | delegated | lib/zig/module.ae:271 | `"zig build test"` | zig.test_existing |
+| zig | test | delegated | lib/zig/module.ae:285 | `"zig build test"` | zig.test_existing |
 | zig | resolve | delegated | lib/zig/module.ae:9 | `bldr.zig.zon` | zig.build_pkg |
-| zig | package | delegated | lib/zig/module.ae:122 | `zig-out/bin` | zig.build_pkg |
+| zig | package | delegated | lib/zig/module.ae:118 | `zig-out/bin` | zig.build_pkg |
 | zig | incremental | delegated | lib/zig/module.ae:52 | `build${opt_flag}` | zig.build_pkg |

@@ -267,14 +267,44 @@ builder program(): int {
     out_name = _out_name_of(_builder, mod_dir)
     out_abs = path.join(target_dir, out_name)
 
-    println("${mod_dir}: compiling (${cxx_bin})")
+    dep_objs = _collect_dep_objects(ctx)
     cmd = cxx_compile_cmd_objs(cxx_bin, source_dir, _std_flag(_std_of(_builder)),
         sources,
         _list_or_null(_builder, "cpp_includes"),
         _list_or_null(_builder, "cpp_cxxflags"),
         _list_or_null(_builder, "cpp_link_flags"),
-        _collect_dep_objects(ctx),
+        dep_objs,
         out_abs)
+    // Up to date unless the command, a source, a header under the node's
+    // dir, a dependency's objects or the binary changed.
+    ins = list.new()
+    si = 0
+    while si < list.size(sources) {
+        sv, _ = list.get_string(sources, si)
+        _sa = list.add(ins, sv)
+        si = si + 1
+    }
+    _h1 = list.add(ins, "**/*.h")
+    _h2 = list.add(ins, "**/*.hpp")
+    _h3 = list.add(ins, "**/*.hh")
+    dparts = string.split(string.trim(dep_objs), " ")
+    di = 0
+    while di < string.array_size(dparts) {
+        dv = string.trim(string.array_get(dparts, di))
+        if string.length(dv) > 0 { _da = list.add(ins, dv) }
+        di = di + 1
+    }
+    string.array_free(dparts)
+    ukey, uok = bldr._uptodate_key(ctx, "cpp.program", cmd, ins)
+    out_l = list.new()
+    _ol = list.add(out_l, out_abs)
+    uouts = bldr._uptodate_outs(ctx, out_l)
+    if bldr._uptodate_check(ctx, "cpp.program", ukey, uok, uouts) == 1 {
+        bldr._write_artifact(ctx, "program_binary", out_abs)
+        bldr._write_artifact(ctx, "cpp_binary", out_abs)
+        return 0
+    }
+    println("${mod_dir}: compiling (${cxx_bin})")
     exit_code = bldr._sh(cmd)
     if exit_code != 0 {
         println("${mod_dir}: compile FAILED")
@@ -285,8 +315,7 @@ builder program(): int {
     bldr._write_artifact(ctx, "program_binary", out_abs)
     bldr._write_artifact(ctx, "cpp_binary", out_abs)
     println("${mod_dir}: compile done → ${out_abs}")
-    _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_record(ctx, "cpp.program", ukey, uok, uouts)
 }
 
 // Build a C++ test binary and run it. PASS iff the binary exits 0

@@ -18,6 +18,12 @@ main() {
             spec.assert_eq(_path_glob_match("src/**/*.c", "src/a/b/w.h"), 0, "wrong ext")
             spec.assert_eq(_path_glob_match("**", "a/b"), 1, "everything")
         }
+        spec.it("a wildcard skips dot-names, as a shell glob does") callback {
+            spec.assert_eq(_path_glob_match("**/*.zig", ".zig-cache/o/d.zig"), 0, "** into a dot-dir")
+            spec.assert_eq(_path_glob_match("src/*", "src/.hidden"), 0, "* on a dot-file")
+            spec.assert_eq(_path_glob_match(".cfg/*.toml", ".cfg/a.toml"), 1, "named dot-dir")
+            spec.assert_eq(_path_glob_match("src/.*", "src/.hidden"), 1, "dot pattern")
+        }
         spec.it("a literal is itself") callback {
             spec.assert_eq(_path_glob_match("Makefile", "Makefile"), 1, "same")
             spec.assert_eq(_path_glob_match("Makefile", "src/Makefile"), 0, "deeper")
