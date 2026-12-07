@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **`regen(...)` works out a module's capabilities over its whole import
+  closure.** aetherc's `--emit=lib` gate looks at every import the module
+  pulls in, std modules included, and at any `extern` in project code; aeb
+  now walks the same closure, with aetherc's own table (`std.file`,
+  `std.dir`, `std.udp`, `std.ipc` and `std.dl` were missing). A module aeb
+  regenerates because something imports it no longer needs a
+  `regen_with(...)` line. When aetherc still refuses, aeb says which caps it
+  passed and how to declare them. `itests/regen-closure-caps.sh`.
+
 ## v0.351 (2026-12-05)
 
 ### Added

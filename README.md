@@ -1714,15 +1714,17 @@ aether.program() {                   // declaring any of extra_source /
                                       // regen(X.ae) runs `aetherc --emit=lib`
                                       // when the paired X_generated.c is missing
                                       // or older than X.ae, then links it in.
-                                      // Capabilities (--with=net|fs|os) are
-                                      // auto-detected from the .ae's
-                                      // `import std.X` lines: std.http /
-                                      // std.tcp / std.net → net, std.fs → fs,
-                                      // std.os → os.
+                                      // Capabilities (--with=net|fs|os|extern)
+                                      // are worked out over the module's whole
+                                      // import closure, project and std modules
+                                      // alike, with aetherc's own table:
+                                      // std.fs/file/dir → fs, std.net/http/
+                                      // tcp/udp → net, std.os/ipc/dl → os, an
+                                      // `extern` in project code → extern.
 
-aether.program() {                   // regen_with overrides auto-detection —
-    source("main.ae")                 //   use when caps come in transitively
-    output("hello")                     //   and the import scan misses them.
+aether.program() {                   // regen_with overrides that — the
+    source("main.ae")                 //   caps are then exactly what you
+    output("hello")                     //   declare.
     regen_with("ae/client/auth.ae", "net,fs")
 }
 

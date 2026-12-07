@@ -2,7 +2,11 @@
 //   _paired_generated_c   — .ae path → _generated.c sibling
 //   _detect_caps_from_content — `import std.X` → --with cap mapping
 import std.spec
-import aether(_paired_generated_c, _detect_caps_from_content, _union_caps, _regen_action)
+import aether(_paired_generated_c, _detect_caps_from_content, _union_caps, _regen_action, _module_cap, _closure_caps)
+import std.list
+import std.fs
+import std.os
+import std.io
 
 main() {
     fw = spec.init()
@@ -141,6 +145,41 @@ main() {
         }
         spec.it("very fresh c_mtime") callback {
             spec.assert_str_eq(_regen_action(1, 9999999), "skip", "very fresh")
+        }
+    }
+
+    spec.describe(fw, "_module_cap: aetherc's table, on a '.' boundary") {
+        spec.it("file and dir are fs") callback {
+            spec.assert_str_eq(_module_cap("std.file"), "fs", "file")
+            spec.assert_str_eq(_module_cap("std.dir"), "fs", "dir")
+        }
+        spec.it("udp is net, ipc and dl are os") callback {
+            spec.assert_str_eq(_module_cap("std.udp"), "net", "udp")
+            spec.assert_str_eq(_module_cap("std.ipc"), "os", "ipc")
+            spec.assert_str_eq(_module_cap("std.dl"), "os", "dl")
+        }
+        spec.it("a descendant inherits; a longer name does not") callback {
+            spec.assert_str_eq(_module_cap("std.http.client"), "net", "http.client")
+            spec.assert_str_eq(_module_cap("std.filex"), "", "filex")
+            spec.assert_str_eq(_module_cap("std.osx"), "", "osx")
+        }
+        spec.it("contrib.host is extern") callback {
+            spec.assert_str_eq(_module_cap("contrib.host.lua"), "extern", "host")
+        }
+    }
+
+    spec.describe(fw, "_closure_caps: the whole import closure") {
+        spec.it("a project module's std import and a std module's import count; std externs do not") callback {
+            t = "/tmp/aeb_closure_caps_test"
+            _r = os.system("rm -rf /tmp/aeb_closure_caps_test && mkdir -p /tmp/aeb_closure_caps_test/p/util /tmp/aeb_closure_caps_test/share/std/crypt /tmp/aeb_closure_caps_test/share/std/fs")
+            _w1 = io.write_file("${t}/p/top.ae", "import util.ffi\nimport std.crypt\nf() { return 1 }\n")
+            _w2 = io.write_file("${t}/p/util/ffi.ae", "import std.os\nextern c_thing(x: int) -> int\n")
+            _w3 = io.write_file("${t}/share/std/crypt/module.ae", "import std.fs\nextern crypt_c(x: int) -> int\n")
+            _w4 = io.write_file("${t}/share/std/fs/module.ae", "extern fs_c(x: int) -> int\n")
+            roots = list.new()
+            _a = list.add(roots, "${t}/p")
+            spec.assert_str_eq(_closure_caps("${t}/p/top.ae", roots, "${t}/share"), "fs,os,extern", "closure")
+            _r2 = os.system("rm -rf /tmp/aeb_closure_caps_test")
         }
     }
 

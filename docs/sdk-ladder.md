@@ -181,15 +181,15 @@ Grammar: aether.program, aether.program_test, aether.driver_test, aether.csrc, a
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | aether | compile | delegated | lib/aether/module.ae:1765 | `${ae_bin} build` | aether.program (default shell-out) |
-| aether | compile | aeb | lib/aether/module.ae:2787 | `${aetherc}` | aether.program (manual aetherc+gcc path) |
+| aether | compile | aeb | lib/aether/module.ae:2946 | `${aetherc}` | aether.program (manual aetherc+gcc path) |
 | aether | compile | aeb | lib/aether/module.ae:1981 | `${_link_cc()}` | aether.program (manual link) |
 | aether | compile | aeb | lib/aether/module.ae:1863 | `${aetherc} --emit=lib` | aether regen (manual path) |
-| aether | test | aeb | lib/aether/module.ae:3754 | `test_run_cmd` | aether.program_test |
-| aether | package | aeb | lib/aether/module.ae:3647 | `cache.hash_file` | aether.emit_binary_package |
+| aether | test | aeb | lib/aether/module.ae:3847 | `test_run_cmd` | aether.program_test |
+| aether | package | aeb | lib/aether/module.ae:3806 | `cache.hash_file` | aether.emit_binary_package |
 | aether | coverage | delegated | lib/aether/module.ae:1690 | `AEB_COVERAGE` | aether.program (ae build --coverage) |
 | aether | incremental | delegated | lib/aether/module.ae:1765 | `${ae_bin} build` | aether.program (default shell-out) |
-| aether | cache | yes | lib/aether/module.ae:2708 | `cache.available` | aether.program (manual path) |
-| aether | cache | yes | lib/aether/module.ae:2988 | `cache.put` | aether.program (manual path) |
+| aether | cache | yes | lib/aether/module.ae:2867 | `cache.available` | aether.program (manual path) |
+| aether | cache | yes | lib/aether/module.ae:3147 | `cache.put` | aether.program (manual path) |
 
 ### angular
 

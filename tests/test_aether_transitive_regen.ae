@@ -125,12 +125,13 @@ main() {
             spec.assert_str_eq(_regen_caps_for(bm, "/client/module.ae"), "fs",
                 "explicit caps survive expansion")
 
-            // Auto-detected caps — working_copy imports std.fs, so caps = "fs".
-            spec.assert_str_eq(_regen_caps_for(bm, "/working_copy/module.ae"), "fs",
-                "auto-detected caps for working_copy")
-            // util has no std.* imports → empty caps.
+            // A discovered module's caps are left "" (auto): the regen pass
+            // works them out over its whole import closure (_closure_caps,
+            // tested in test_aether_helpers).
+            spec.assert_str_eq(_regen_caps_for(bm, "/working_copy/module.ae"), "",
+                "discovered module: caps left to the regen pass")
             spec.assert_str_eq(_regen_caps_for(bm, "/util/module.ae"), "",
-                "auto-detected caps for util (no std caps)")
+                "discovered module with no caps")
 
             // --- Test 2: idempotent — running again must not duplicate.
             size_before = _regen_size(bm)
