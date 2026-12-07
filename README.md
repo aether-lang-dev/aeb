@@ -5,7 +5,10 @@
 A build system for polyglot monorepos. Small declarative files replace
 Makefiles, `pom.xml`, `package.json` scripts, `deps.edn`, `Cargo.toml`,
 `.csproj`, and `pyproject.toml` — and replace them consistently across
-languages. Convention does the work; you declare the intent.
+languages. Convention does the work; you declare the intent. If you know
+Bazel, aeb is a little like it: one dependency graph across languages, read
+from small per-module files by grepping their `dep(...)` lines. Unlike Bazel,
+it uses the compilers on your PATH rather than fetching pinned, hermetic ones.
 
 aeb aims to replace other build tools outright: a terse grammar for every
 major language, driving the compilers (`javac`, `kotlinc`, `tsc`, `dmd`, `cc`,
