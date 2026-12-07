@@ -12,7 +12,7 @@
 #   undefined reference to `dir_list_error'
 #
 # Two real releases are used: OLD is aeb's private copy, NEW is a newer release
-# ($AEB_ITEST_NEW_AETHER, default 0.958.0), both installed with aeb's own get.sh.
+# ($AEB_ITEST_NEW_AETHER, default 0.974.0), both installed with aeb's own get.sh.
 # OLD is the floor, AETHER_PIN (the oldest release aeb supports), not
 # AETHER_FETCH: the fetched copy is normally the latest release, and the test
 # needs a private copy OLDER than the one on PATH. The aeb copy the test builds
@@ -41,7 +41,7 @@
 # Usage: ./itests/one-toolchain-per-build.sh
 #   AEB_TREE=<aeb checkout>        the aeb to test (default: this one; it is
 #                                  copied, so its own helpers are not touched)
-#   AEB_ITEST_NEW_AETHER=<x.y.z>   the newer release (default 0.958.0)
+#   AEB_ITEST_NEW_AETHER=<x.y.z>   the newer release (default 0.974.0)
 #   AEB_ITEST_TOOLCHAINS=<dir>     keep the downloaded releases here between
 #                                  runs (<dir>/<version>/bin/ae)
 # Exit: 0 if every assertion passed or the test was skipped (no network, a
@@ -51,13 +51,16 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 AEB_TREE="${AEB_TREE:-$REPO_ROOT}"
-NEW_V="${AEB_ITEST_NEW_AETHER:-0.958.0}"
+NEW_V="${AEB_ITEST_NEW_AETHER:-0.974.0}"
 OLD_V="$(grep -v '^#' "$AEB_TREE/AETHER_PIN" 2>/dev/null | tr -d '[:space:]')"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) echo "  SKIP: Windows"; exit 0 ;; esac
 [ -n "$OLD_V" ] || { echo "error: cannot read $AEB_TREE/AETHER_PIN" >&2; exit 1; }
-if [ "$OLD_V" = "$NEW_V" ]; then
-    echo "  SKIP: AETHER_PIN is $OLD_V, the same as the newer release asked for; set AEB_ITEST_NEW_AETHER"
-    exit 0
+# NEW must be newer than the pin, or every case tests the wrong thing. Raising
+# AETHER_PIN past the default NEW (v0.351: 0.967.0 > 0.958.0) failed case A
+# with no hint why; say it instead, and fail.
+if [ "$OLD_V" = "$NEW_V" ] || [ "$(printf '%s\n%s\n' "$OLD_V" "$NEW_V" | sort -V | tail -1)" != "$NEW_V" ]; then
+    echo "  FAIL: AEB_ITEST_NEW_AETHER ($NEW_V) must be newer than AETHER_PIN ($OLD_V); raise the default in this script"
+    exit 1
 fi
 
 FAILURES=0
