@@ -428,8 +428,26 @@ builder build(): int {
         }
     }
 
-    println("${mod_dir}: building (moon build)")
     cmd = build_cmd(moon, source_dir, _target_flag(_target_of(_builder)), release_flag)
+    // Up to date when the command, the .mbt sources, the moon.*.json files
+    // and the published binary are as the last run left them. Without a
+    // build_artifact there is no file to check, so it always runs.
+    u_out = path.join(target_dir, _out_name_of(_builder, mod_dir))
+    u_art = ""
+    if _builder != null && map.has(_builder, "build_artifact") == 1 { u_art, _ = map.get_string(_builder, "build_artifact") }
+    ins = list.new()
+    _i1 = list.add(ins, "**/*.mbt")
+    _i2 = list.add(ins, "**/moon.*.json")
+    out_l = list.new()
+    if string.length(u_art) > 0 { _ol = list.add(out_l, u_out) }
+    ukey, uok = bldr._uptodate_key(ctx, "moonbit.build", "${cmd}\nartifact ${u_art}", ins)
+    uouts = bldr._uptodate_outs(ctx, out_l)
+    if bldr._uptodate_check(ctx, "moonbit.build", ukey, uok, uouts) == 1 {
+        bldr._write_artifact(ctx, "program_binary", u_out)
+        bldr._write_artifact(ctx, "moonbit_build_output", u_out)
+        return 0
+    }
+    println("${mod_dir}: building (moon build)")
     exit_code = bldr._sh(cmd)
     if exit_code != 0 {
         println("${mod_dir}: build FAILED")
@@ -459,15 +477,13 @@ builder build(): int {
                 bldr._write_artifact(ctx, "program_binary", out_abs)
                 bldr._write_artifact(ctx, "moonbit_build_output", out_abs)
                 println("${mod_dir}: build done → ${out_abs}")
-                _ewp = io.write_file(path.join(target_dir, ".timestamp"), "")
-                return 0
+                return bldr._uptodate_record(ctx, "moonbit.build", ukey, uok, uouts)
             }
         }
     }
 
     println("${mod_dir}: build done (no build_artifact declared → no program_binary published)")
-    _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_record(ctx, "moonbit.build", ukey, uok, uouts)
 }
 
 // _out_name_of(builder_map, mod_dir) — the stable output name for the

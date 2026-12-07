@@ -273,7 +273,7 @@ Grammar: dart.pub_get, dart.analyze, dart.test, dart.test_existing, dart.compile
 | dart | compile | aeb | lib/dart/module.ae:375 | `compile ${fmt}` | dart.compile |
 | dart | package | aeb | lib/dart/module.ae:375 | `compile ${fmt}` | dart.compile (exe/snapshot output) |
 | dart | test | aeb | lib/dart/module.ae:333 | `test${args_part}` | dart.test |
-| dart | test | aeb | lib/dart/module.ae:975 | `"dart test"` | dart.test_existing |
+| dart | test | aeb | lib/dart/module.ae:989 | `"dart test"` | dart.test_existing |
 | dart | resolve | delegated | lib/dart/module.ae:302 | `pub get` | dart.pub_get |
 
 ### dotnet

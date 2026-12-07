@@ -4,12 +4,13 @@
 
 ### Added
 
-- **c, cpp and zig skip a step that is up to date**, with the check
+- **c, cpp, zig, dart and moonbit skip a step that is up to date**, with the check
   `sh.task` uses: the key is the command text, the content of the sources
   and of every header (or `.zig`) under the node's dir, the build files, and
   the stamps of the node's dependencies; the outputs must be as the last run
   left them. `c.compile`, `c.aether_objects`, `c.generated_header`,
-  `c.program`, `cpp.program` and `zig.build_pkg`. c's mtime check is gone: it
+  `c.program`, `cpp.program`, `zig.build_pkg`, `dart.compile` and
+  `moonbit.build` (with `build_artifact`). c's mtime check is gone: it
   missed a changed flag, a header, and a rebuilt dependency. The check is
   now three calls any builder can make (`bldr._uptodate_key`,
   `_uptodate_check`, `_uptodate_record`). `itests/sdk-up-to-date.sh`.

@@ -668,8 +668,23 @@ builder compile(): int {
     }
     out_abs = path.join(target_dir, out_name)
 
-    println("${mod_dir}: compiling (dart compile ${fmt})")
     cmd = compile_cmd(dart, source_dir, fmt, entry, out_abs)
+    // Up to date when the command, the .dart sources, pubspec.yaml (not the
+    // lock: the first compile writes it) and the output are as the last run
+    // left them.
+    ins = list.new()
+    _i1 = list.add(ins, "**/*.dart")
+    _i2 = list.add(ins, "pubspec.yaml")
+    out_l = list.new()
+    _ol = list.add(out_l, out_abs)
+    ukey, uok = bldr._uptodate_key(ctx, "dart.compile", cmd, ins)
+    uouts = bldr._uptodate_outs(ctx, out_l)
+    if bldr._uptodate_check(ctx, "dart.compile", ukey, uok, uouts) == 1 {
+        if string.equals(fmt, "exe") == 1 { bldr._write_artifact(ctx, "program_binary", out_abs) }
+        bldr._write_artifact(ctx, "dart_compile_output", out_abs)
+        return 0
+    }
+    println("${mod_dir}: compiling (dart compile ${fmt})")
     exit_code = bldr._sh(cmd)
     if exit_code != 0 {
         println("${mod_dir}: compile FAILED")
@@ -687,8 +702,7 @@ builder compile(): int {
     bldr._write_artifact(ctx, "dart_compile_output", out_abs)
 
     println("${mod_dir}: compile done → ${out_abs}")
-    _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_record(ctx, "dart.compile", ukey, uok, uouts)
 }
 
 // _strip_dart_ext(name) — drop a trailing ".dart" so "main.dart"

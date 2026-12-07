@@ -13,6 +13,8 @@
 #   cpp: 6. up to date on a second run; 7. a header edit rebuilds.
 #   zig (SKIP without zig): 8. up to date on a second run; 9. a .zig edit
 #   rebuilds.
+#   dart (SKIP without dart): 10. up to date on a second run; 11. a .dart
+#   edit rebuilds.
 #
 # Usage: ./itests/sdk-up-to-date.sh
 # Exit: 0 if every assertion passed; 1 otherwise.
@@ -31,7 +33,7 @@ TMP="$(cd "$TMP" && pwd -P)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 W="$TMP/w"
-mkdir -p "$W/clib" "$W/capp/inc" "$W/cxx" "$W/zg/src"
+mkdir -p "$W/clib" "$W/capp/inc" "$W/cxx" "$W/zg/src" "$W/dt/bin"
 ( cd "$W" && git init -q . 2>/dev/null )
 
 value() { printf 'int lib_value(void) { return %s; }\n' "$1" > "$W/clib/lib.c"; }
@@ -156,6 +158,30 @@ if said "zig.build_pkg up to date"; then pass "8. second run up to date"; else f
 zmain z2
 run zg/.build.ae
 if ! said "zig.build_pkg up to date" && [ "$("$W/zg/zig-out/bin/zz" 2>&1)" = "z2" ]; then pass "9. a .zig edit rebuilds"; else fail "9. zig edit"; show; fi
+fi
+fi
+
+echo "dart"
+if ! command -v dart >/dev/null 2>&1; then echo "SKIP 10-11: no dart on PATH"; else
+printf 'name: dt\nenvironment:\n  sdk: ">=3.0.0 <4.0.0"\n' > "$W/dt/pubspec.yaml"
+dmain() { printf 'void main() { print("%s"); }\n' "$1" > "$W/dt/bin/main.dart"; }
+dmain d1
+cat > "$W/dt/.build.ae" <<'AE'
+import dart
+aeb(cap) {
+    bldr.build() {
+        dart.compile() {
+        }
+    }
+}
+AE
+run dt/.build.ae
+if [ "$(rc)" != 0 ]; then echo "SKIP 10-11: this dart cannot build the fixture"; show; else
+run dt/.build.ae
+if said "dart.compile up to date" && [ "$("$W/target/build/dt/main")" = "d1" ]; then pass "10. second run up to date"; else fail "10. dart did not skip"; show; fi
+dmain d2
+run dt/.build.ae
+if ! said "dart.compile up to date" && [ "$("$W/target/build/dt/main")" = "d2" ]; then pass "11. a .dart edit rebuilds"; else fail "11. dart edit"; show; fi
 fi
 fi
 
