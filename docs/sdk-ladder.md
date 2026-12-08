@@ -386,19 +386,19 @@ Grammar: java.javac, java.javac_test, java.junit, java.junit5, java.java_main, j
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | java | compile | aeb | lib/java/module.ae:280 | `javac_bin = "javac"` | java.javac |
-| java | compile | aeb | lib/java/module.ae:1330 | `javac_cmd(` | java.javac_test |
+| java | compile | aeb | lib/java/module.ae:1345 | `javac_cmd(` | java.javac_test |
 | java | compile | delegated | lib/java/module.ae:601 | `"compile"` | java.mvn_project |
 | java | test | aeb | lib/java/module.ae:431 | `org.junit.runner.JUnitCore` | java.junit |
-| java | test | aeb | lib/java/module.ae:1624 | `org.junit.platform.console.ConsoleLauncher` | java.junit5 |
-| java | test | aeb | lib/java/module.ae:1766 | `-ea` | java.java_main |
+| java | test | aeb | lib/java/module.ae:1642 | `org.junit.platform.console.ConsoleLauncher` | java.junit5 |
+| java | test | aeb | lib/java/module.ae:1784 | `-ea` | java.java_main |
 | java | test | delegated | lib/java/module.ae:614 | `"test"` | java.mvn_project |
-| java | resolve | aeb | lib/java/module.ae:1277 | `maven.classpath(ctx)` | java.javac |
+| java | resolve | aeb | lib/java/module.ae:1287 | `maven.classpath(ctx)` | java.javac |
 | java | resolve | aeb | lib/maven/module.ae:649 | `cache.hash_file` | java.jar_pinned (maven._resolve_pinned_jar) |
-| java | package | aeb | lib/java/module.ae:1243 | `jar --create` | java.package_jar |
-| java | package | aeb | lib/java/module.ae:2075 | `jar cfM` | java.shade |
-| java | package | aeb | lib/java/module.ae:2075 | `jar cfM` | java.thin_jar |
-| java | incremental | module-only | lib/java/module.ae:1336 | `cache.available()` | java.javac |
-| java | cache | yes | lib/java/module.ae:1343 | `cache.get(` | java.javac |
+| java | package | aeb | lib/java/module.ae:1253 | `jar --create` | java.package_jar |
+| java | package | aeb | lib/java/module.ae:2093 | `jar cfM` | java.shade |
+| java | package | aeb | lib/java/module.ae:2093 | `jar cfM` | java.thin_jar |
+| java | incremental | module-only | lib/java/module.ae:1351 | `cache.available()` | java.javac |
+| java | cache | yes | lib/java/module.ae:1358 | `cache.get(` | java.javac |
 
 ### javascript
 

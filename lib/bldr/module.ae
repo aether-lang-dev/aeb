@@ -3989,6 +3989,114 @@ _untar_into(tar_path: string, dest_dir: string) {
     return ""
 }
 
+// --- A cached step's own outputs, staged ---------------------------------
+//
+// A cacheable compile step (javac, kotlinc, scalac, groovyc, their _test
+// twins) used to write straight into the node's shared output dir
+// (target/.../classes or test-classes) and, on a miss, tar THAT WHOLE DIR
+// into the cache. Whatever else was in it went in too: classes an earlier
+// build left behind (a renamed package, a deleted source), and the outputs of
+// the other compile steps sharing the dir. The key is a function of the
+// step's inputs, the blob was not, and every later hit replayed the junk
+// (servirtium-vcr's lab tree, 2026-12-08: javac-test restored stale
+// com/paulhammant test classes on every hit, so JUnit ran tests for a package
+// that no longer existed). And a hit wiped the whole shared dir before
+// untarring, deleting the other steps' outputs.
+//
+// The step now writes into a stage of its own, so the blob holds exactly what
+// this step produced from these inputs:
+//
+//     stage = bldr._out_begin(target_dir, out_dir, "javac-test")
+//     ... compile with -d stage  (miss: then tar stage into the cache)
+//     ... or _untar_into(blob, stage)  (hit)
+//     err = bldr._out_commit(target_dir, out_dir, "javac-test")
+//
+// _out_begin deletes from out_dir the files this step put there last time
+// (its manifest), so a class whose source was deleted or renamed does not
+// outlive it; other steps' files in out_dir are left alone. _out_commit
+// overlays the stage onto out_dir and records the new manifest.
+
+// _out_step(ctx, base) — the step name for this call: `base` for the first
+// call of that builder in this node run, `base-2`, `base-3`, ... after, so
+// two java.javac() blocks in one node each keep their own manifest (the
+// second must not delete what the first just wrote). Counted on the node ctx.
+_out_step(ctx: ptr, base: string) {
+    key = string.concat("_out_n_", base)
+    n = 0
+    if ctx != 0 { n = _ctx_int(ctx, key) }
+    n = n + 1
+    if ctx != 0 { _ep = map.put(ctx, key, string.from_int(n)) }
+    if n == 1 { return base }
+    return string.concat(string.concat(base, "-"), string.from_int(n))
+}
+
+// _out_paths(target_dir, step) — (stage dir, manifest file) for a step.
+_out_paths(target_dir: string, step: string) {
+    base = path.join(target_dir, ".aeb_out")
+    return path.join(base, step), path.join(base, string.concat(step, ".files"))
+}
+
+// _out_begin(target_dir, out_dir, step) — remove this step's previous outputs
+// from out_dir (per its manifest), make an empty stage, return the stage path.
+_out_begin(target_dir: string, out_dir: string, step: string) {
+    stage, manifest = _out_paths(target_dir, step)
+    if fs.exists(manifest) == 1 {
+        listing, _rerr = fs.read(manifest)
+        rest = listing
+        while string.length(rest) > 0 {
+            nl = string.index_of(rest, "\n")
+            rel = rest
+            if nl < 0 {
+                rest = ""
+            } else {
+                rel = string.substring(rest, 0, nl)
+                rest = string.substring(rest, nl + 1, string.length(rest))
+            }
+            // Relative paths only: a manifest line can never reach outside out_dir.
+            if string.length(rel) > 0 {
+                if string.starts_with(rel, "/") == 0 && string.contains(rel, "..") == 0 {
+                    _rm = fs.remove_tree(path.join(out_dir, rel))
+                }
+            }
+        }
+        _rmm = fs.remove_tree(manifest)
+    }
+    _rs = fs.remove_tree(stage)
+    _mkdirs(stage)
+    _mkdirs(out_dir)
+    return stage
+}
+
+// _out_files(stage) — the regular files under stage, relative to it, one per
+// line (sorted by the walk's order; order does not matter to a manifest).
+_out_files(stage: string) {
+    prefix_len = string.length(stage) + 1
+    out = ""
+    _n, _werr = fs.walk(stage, | p: string, kind: int, depth: int | {
+            if kind == 1 {
+                if string.length(p) > prefix_len {
+                    // substring copies: `p` is only valid inside the callback.
+                    rel = string.substring(p, prefix_len, string.length(p))
+                    out = string.concat(out, string.concat(rel, "\n"))
+                }
+            }
+            return 0
+        })
+    return out
+}
+
+// _out_commit(target_dir, out_dir, step) — overlay the stage onto out_dir,
+// write the manifest, drop the stage. Returns "" or an error.
+_out_commit(target_dir: string, out_dir: string, step: string) {
+    stage, manifest = _out_paths(target_dir, step)
+    listing = _out_files(stage)
+    cerr = fs.copy_tree(stage, out_dir)
+    if string.length(cerr) > 0 { return cerr }
+    _wm = fs.write_atomic(manifest, string.bytes(listing))
+    _rs = fs.remove_tree(stage)
+    return ""
+}
+
 // _dir_nonempty(d) — 1 if d exists and contains at least one regular
 // file (recursively), else 0. Cache wirings gate cache.put on this so
 // an empty/wrong output dir is never cached (no false hits when the

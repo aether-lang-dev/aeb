@@ -946,7 +946,14 @@ builder javac(): int {
     }
     _e = map.put(_builder, "_javac_bin", javac_bin)
 
-    cmd = javac_cmd(classes_dir, classpath, file_ref, _builder)
+    // javac writes into a stage of its own, not straight into classes/: the
+    // cache blob is then exactly this compile's output (not whatever an older
+    // build or a sibling step left in classes/), and this step's previous
+    // classes are removed first, so a deleted or renamed source leaves no
+    // class behind. See bldr._out_begin.
+    out_step = bldr._out_step(ctx, "javac")
+    stage = bldr._out_begin(target_dir, classes_dir, out_step)
+    cmd = javac_cmd(stage, classpath, file_ref, _builder)
 
     // Cache check: hash sources + classpath + flags + JDK version,
     // restore the classes/ tarball on hit and skip javac entirely.
@@ -971,16 +978,14 @@ builder javac(): int {
                 if string.length(tmp_tar) > 0 {
                     grc = cache.get(cache_key, tmp_tar)
                     if string.length(grc) == 0 {
-                        uerr = bldr._untar_into(tmp_tar, classes_dir)
+                        uerr = bldr._untar_into(tmp_tar, stage)
                         if string.length(uerr) == 0 {
                             println("${mod_dir}: javac cache hit ${cache_key}")
                             bldr._record_cache(ctx, "hit")
                             exit_code = 0
                         } else {
-                            // Untar failed — clean up and fall through.
-                            _rt = fs.remove_tree(classes_dir)
-                            bldr._mkdirs(classes_dir)
-                            bldr._mkdirs(ts_dir)
+                            // Untar failed — empty the stage and fall through.
+                            _rs = bldr._out_begin(target_dir, classes_dir, out_step)
                         }
                     }
                 }
@@ -1003,7 +1008,7 @@ builder javac(): int {
         }
         // Populate the cache with the freshly-compiled tree. Best-effort.
         if string.length(cache_key) > 0 {
-            tar_path, terr = bldr._tar_dir(classes_dir)
+            tar_path, terr = bldr._tar_dir(stage)
             if string.length(terr) == 0 {
                 perr = cache.put(cache_key, tar_path)
                 _rf = fs.remove_tree(tar_path)
@@ -1012,6 +1017,11 @@ builder javac(): int {
                 }
             }
         }
+    }
+    oerr = bldr._out_commit(target_dir, classes_dir, out_step)
+    if string.length(oerr) > 0 {
+        bldr.fail(ctx, "javac: copying classes into ${classes_dir} failed: ${oerr}")
+        return 1
     }
 
     // Copy src/main/resources onto the classpath (into classes_dir) so
@@ -1305,8 +1315,13 @@ builder javac_test(): int {
     }
     argfile_content = string.trim(argfile_content)
     _ew_taf = io.write_file(argfile, argfile_content)
+    // Staged like javac (bldr._out_begin): the cache blob is this compile's
+    // output only, and last run's test classes are gone before this one.
+    out_step = bldr._out_step(ctx, "javac-test")
+    stage = bldr._out_begin(target_dir, test_classes, out_step)
     if string.length(argfile_content) == 0 {
         println("${mod_dir}: no test source files found")
+        _oc = bldr._out_commit(target_dir, test_classes, out_step)
         return 0
     }
 
@@ -1327,7 +1342,7 @@ builder javac_test(): int {
         }
     }
 
-    cmd = javac_cmd(test_classes, classpath, file_ref, _builder)
+    cmd = javac_cmd(stage, classpath, file_ref, _builder)
 
     // Cache check: same pattern as builder javac. Tarballs the
     // test-classes/ tree on miss + put; restores on hit + skip.
@@ -1342,16 +1357,14 @@ builder javac_test(): int {
             if string.length(tmp_tar) > 0 {
                 grc = cache.get(cache_key, tmp_tar)
                 if string.length(grc) == 0 {
-                    uerr = bldr._untar_into(tmp_tar, test_classes)
+                    uerr = bldr._untar_into(tmp_tar, stage)
                     _rf = fs.remove_tree(tmp_tar)
                     if string.length(uerr) == 0 {
                         println("${mod_dir}: javac-test cache hit ${cache_key}")
                         bldr._record_cache(ctx, "hit")
                         exit_code = 0
                     } else {
-                        _rt = fs.remove_tree(test_classes)
-                        bldr._mkdirs(test_classes)
-                        bldr._mkdirs(ts_dir)
+                        _rs = bldr._out_begin(target_dir, test_classes, out_step)
                     }
                 } else {
                     _rf = fs.remove_tree(tmp_tar)
@@ -1373,7 +1386,7 @@ builder javac_test(): int {
             return exit_code
         }
         if string.length(cache_key) > 0 {
-            tar_path, terr = bldr._tar_dir(test_classes)
+            tar_path, terr = bldr._tar_dir(stage)
             if string.length(terr) == 0 {
                 perr = cache.put(cache_key, tar_path)
                 _rf = fs.remove_tree(tar_path)
@@ -1382,6 +1395,11 @@ builder javac_test(): int {
                 }
             }
         }
+    }
+    oerr = bldr._out_commit(target_dir, test_classes, out_step)
+    if string.length(oerr) > 0 {
+        bldr.fail(ctx, "javac (test): copying classes into ${test_classes} failed: ${oerr}")
+        return 1
     }
 
     // Copy src/test/resources onto the test classpath (into test-classes) so

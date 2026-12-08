@@ -14,6 +14,18 @@
   skipped exits non-zero, naming the skipped nodes and their reasons. Default
   unchanged (a skip is green). `itests/strict-skips.sh`.
 
+### Fixed
+
+- **A `javac` / `javac_test` cache entry no longer stores, and replays, stale
+  classes.** On a miss the step tarred its whole output dir into the cache,
+  so classes an older build had left there (a renamed package in a reused
+  tree) went in with it and came back on every hit, even after they were
+  deleted by hand. Each step now compiles into its own stage, caches that,
+  and copies it into `classes/` or `test-classes/` after removing the
+  classes it wrote last time, so a deleted or renamed source also leaves no
+  class behind. A hit no longer wipes the other steps' classes in a shared
+  dir. `itests/java-cache-stale-classes.sh`.
+
 ## v0.352 (2026-12-08)
 
 ### Added

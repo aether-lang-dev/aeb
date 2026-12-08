@@ -1170,6 +1170,15 @@ and `angular` do not use it at all; see the [SDK ladder](docs/sdk-ladder.md)):
 - **`lib/go`** / **`lib/rust`** — the output binary/.so (single-file; for rust only the single cdylib)
 - **`lib/clojure`** — AOT `classes/` tree (only `compile` with `main_ns`)
 
+A cached entry holds what that step produced from its inputs and nothing
+else. `java.javac` and `java.javac_test` compile into a stage of their own
+(`target/.../.aeb_out/<step>/`), cache the stage, and copy it into
+`classes/` / `test-classes/`, first removing the classes the same step put
+there last time; so classes an older build left in a reused tree are never
+stored and replayed on a hit, and a deleted or renamed source leaves no class
+behind (`itests/java-cache-stale-classes.sh`). kotlin, scala, groovy and
+clojure still cache their whole output dir.
+
 When you run `aeb` twice in a row with no source changes, the
 second run is mostly `[hit]` lines. When you change a single
 source file, only its target and its direct downstream rebuild;
