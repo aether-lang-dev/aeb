@@ -341,7 +341,11 @@ builder kotlinc(): int {
     }
     file_ref = string.concat("@", argfile)
 
-    kc_cmd = kotlinc_cmd(kotlinc_bin, classes_dir, classpath, file_ref, _builder)
+    // Staged (bldr._out_begin): the cache blob is this compile's output only,
+    // and this step's classes from the last run are removed from classes_dir first.
+    out_step = bldr._out_step(ctx, "kotlinc")
+    stage = bldr._out_begin(target_dir, classes_dir, out_step)
+    kc_cmd = kotlinc_cmd(kotlinc_bin, stage, classpath, file_ref, _builder)
 
     // Cache check: hash sources + stdlib + classpath + flags + kotlinc
     // version, restore the classes/ tarball on hit and skip kotlinc.
@@ -359,16 +363,14 @@ builder kotlinc(): int {
             if string.length(tmp_tar) > 0 {
                 grc = cache.get(cache_key, tmp_tar)
                 if string.length(grc) == 0 {
-                    uerr = bldr._untar_into(tmp_tar, classes_dir)
+                    uerr = bldr._untar_into(tmp_tar, stage)
                     _rf = fs.remove_tree(tmp_tar)
                     if string.length(uerr) == 0 {
                         println("${mod_dir}: kotlinc cache hit ${cache_key}")
                         bldr._record_cache(ctx, "hit")
                         exit_code = 0
                     } else {
-                        _rt = fs.remove_tree(classes_dir)
-                        bldr._mkdirs(classes_dir)
-                        bldr._mkdirs(ts_dir)
+                        _rs = bldr._out_begin(target_dir, classes_dir, out_step)
                     }
                 } else {
                     _rf = fs.remove_tree(tmp_tar)
@@ -394,8 +396,8 @@ builder kotlinc(): int {
         // would otherwise cache an empty tree and later serve it as a "cache
         // hit" with zero classes — a real trap the html-sanitizer migration hit
         // (asks/kotlinc-test-omits-own-prod-classes-from-classpath.md note 1).
-        if string.length(cache_key) > 0 && bldr._dir_nonempty(classes_dir) == 1 {
-            tar_path, terr = bldr._tar_dir(classes_dir)
+        if string.length(cache_key) > 0 && bldr._dir_nonempty(stage) == 1 {
+            tar_path, terr = bldr._tar_dir(stage)
             if string.length(terr) == 0 {
                 perr = cache.put(cache_key, tar_path)
                 _rf = fs.remove_tree(tar_path)
@@ -404,6 +406,11 @@ builder kotlinc(): int {
                 }
             }
         }
+    }
+    oerr = bldr._out_commit(target_dir, classes_dir, out_step)
+    if string.length(oerr) > 0 {
+        bldr.fail(ctx, "kotlinc: copying classes into ${classes_dir} failed: ${oerr}")
+        return 1
     }
 
     cp_out = string.concat(classes_dir, "\n")
@@ -514,7 +521,11 @@ builder kotlinc_test(): int {
         return 0
     }
 
-    kc_cmd = kotlinc_cmd(kotlinc_bin, test_classes, classpath, file_list, _builder)
+    // Staged (bldr._out_begin): the cache blob is this compile's output only,
+    // and this step's classes from the last run are removed from test_classes first.
+    out_step = bldr._out_step(ctx, "kotlinc-test")
+    stage = bldr._out_begin(target_dir, test_classes, out_step)
+    kc_cmd = kotlinc_cmd(kotlinc_bin, stage, classpath, file_list, _builder)
 
     // Write the space-separated source list as a newline argfile so the
     // cache-key helper can hash each source (shared with the prod path).
@@ -547,16 +558,14 @@ builder kotlinc_test(): int {
             if string.length(tmp_tar) > 0 {
                 grc = cache.get(cache_key, tmp_tar)
                 if string.length(grc) == 0 {
-                    uerr = bldr._untar_into(tmp_tar, test_classes)
+                    uerr = bldr._untar_into(tmp_tar, stage)
                     _rf = fs.remove_tree(tmp_tar)
                     if string.length(uerr) == 0 {
                         println("${mod_dir}: kotlinc (test) cache hit ${cache_key}")
                         bldr._record_cache(ctx, "hit")
                         exit_code = 0
                     } else {
-                        _rt = fs.remove_tree(test_classes)
-                        bldr._mkdirs(test_classes)
-                        bldr._mkdirs(ts_dir)
+                        _rs = bldr._out_begin(target_dir, test_classes, out_step)
                     }
                 } else {
                     _rf = fs.remove_tree(tmp_tar)
@@ -578,8 +587,8 @@ builder kotlinc_test(): int {
             return exit_code
         }
         // Only cache a NON-EMPTY tree (see the prod builder above).
-        if string.length(cache_key) > 0 && bldr._dir_nonempty(test_classes) == 1 {
-            tar_path, terr = bldr._tar_dir(test_classes)
+        if string.length(cache_key) > 0 && bldr._dir_nonempty(stage) == 1 {
+            tar_path, terr = bldr._tar_dir(stage)
             if string.length(terr) == 0 {
                 perr = cache.put(cache_key, tar_path)
                 _rf = fs.remove_tree(tar_path)
@@ -588,6 +597,11 @@ builder kotlinc_test(): int {
                 }
             }
         }
+    }
+    oerr = bldr._out_commit(target_dir, test_classes, out_step)
+    if string.length(oerr) > 0 {
+        bldr.fail(ctx, "kotlinc (test): copying classes into ${test_classes} failed: ${oerr}")
+        return 1
     }
 
     _ew = io.write_file(ts_file, "")

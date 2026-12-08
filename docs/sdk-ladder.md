@@ -232,8 +232,8 @@ Grammar: clojure.compile, clojure.run_main, clojure.test, clojure.uberjar; sette
 | clojure | test | aeb | lib/clojure/module.ae:106 | `clojure.test/run-tests` | clojure.test |
 | clojure | resolve | aeb | lib/clojure/module.ae:286 | `maven.classpath(ctx)` | clojure.compile |
 | clojure | package | aeb | lib/clojure/module.ae:122 | `jar cfM` | clojure.uberjar |
-| clojure | incremental | module-only | lib/clojure/module.ae:302 | `cache.available()` | clojure.compile |
-| clojure | cache | yes | lib/clojure/module.ae:343 | `cache.put(` | clojure.compile |
+| clojure | incremental | module-only | lib/clojure/module.ae:307 | `cache.available()` | clojure.compile |
+| clojure | cache | yes | lib/clojure/module.ae:347 | `cache.put(` | clojure.compile |
 
 ### cpp
 
@@ -349,12 +349,12 @@ Grammar: groovy.groovyc, groovy.groovyc_test; setters source_layout, target_byte
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | groovy | compile | aeb | lib/groovy/module.ae:122 | `groovyc_bin` | groovy.groovyc |
-| groovy | compile | aeb | lib/groovy/module.ae:660 | `groovyc_cmd(` | groovy.groovyc_test |
-| groovy | test | aeb | lib/groovy/module.ae:768 | `run_cmd` | groovy.groovyc_test |
-| groovy | test | aeb | lib/groovy/module.ae:607 | `groovy.ui.GroovyMain` | groovy.groovyc_test |
+| groovy | compile | aeb | lib/groovy/module.ae:672 | `groovyc_cmd(` | groovy.groovyc_test |
+| groovy | test | aeb | lib/groovy/module.ae:784 | `run_cmd` | groovy.groovyc_test |
+| groovy | test | aeb | lib/groovy/module.ae:615 | `groovy.ui.GroovyMain` | groovy.groovyc_test |
 | groovy | resolve | aeb | lib/groovy/module.ae:299 | `maven.classpath(ctx)` | groovy.groovyc |
-| groovy | incremental | module-only | lib/groovy/module.ae:318 | `cache.available()` | groovy.groovyc |
-| groovy | cache | yes | lib/groovy/module.ae:361 | `cache.put(` | groovy.groovyc |
+| groovy | incremental | module-only | lib/groovy/module.ae:322 | `cache.available()` | groovy.groovyc |
+| groovy | cache | yes | lib/groovy/module.ae:364 | `cache.put(` | groovy.groovyc |
 
 ### haskell
 
@@ -436,11 +436,11 @@ Grammar: kotlin.kotlinc, kotlin.kotlinc_test, kotlin.kotlin_test; setters jvm_ta
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | kotlin | compile | aeb | lib/kotlin/module.ae:88 | `kotlinc_bin` | kotlin.kotlinc |
-| kotlin | compile | aeb | lib/kotlin/module.ae:517 | `kotlinc_cmd(` | kotlin.kotlinc_test |
-| kotlin | test | aeb | lib/kotlin/module.ae:643 | `-ea` | kotlin.kotlin_test |
+| kotlin | compile | aeb | lib/kotlin/module.ae:528 | `kotlinc_cmd(` | kotlin.kotlinc_test |
+| kotlin | test | aeb | lib/kotlin/module.ae:657 | `-ea` | kotlin.kotlin_test |
 | kotlin | resolve | aeb | lib/kotlin/module.ae:319 | `maven.classpath(ctx)` | kotlin.kotlinc |
-| kotlin | incremental | module-only | lib/kotlin/module.ae:353 | `cache.available()` | kotlin.kotlinc |
-| kotlin | cache | yes | lib/kotlin/module.ae:400 | `cache.put(` | kotlin.kotlinc |
+| kotlin | incremental | module-only | lib/kotlin/module.ae:357 | `cache.available()` | kotlin.kotlinc |
+| kotlin | cache | yes | lib/kotlin/module.ae:402 | `cache.put(` | kotlin.kotlinc |
 
 ### lfe
 
@@ -588,13 +588,13 @@ Grammar: scala.scalac, scala.scalac_test, scala.munit, scala.assembly; setters s
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | scala | compile | aeb | lib/scala/module.ae:93 | `dotty.tools.dotc.Main` | scala.scalac |
-| scala | compile | aeb | lib/scala/module.ae:467 | `scalac_cmd(` | scala.scalac_test |
+| scala | compile | aeb | lib/scala/module.ae:479 | `scalac_cmd(` | scala.scalac_test |
 | scala | test | aeb | lib/scala/module.ae:96 | `munit_cmd` | scala.munit |
-| scala | test | aeb | lib/scala/module.ae:566 | `bldr._sh(run_cmd)` | scala.scalac_test |
+| scala | test | aeb | lib/scala/module.ae:582 | `bldr._sh(run_cmd)` | scala.scalac_test |
 | scala | resolve | aeb | lib/scala/module.ae:141 | `java -jar ${resolver_jar}` | scala.scalac |
 | scala | package | aeb | lib/scala/module.ae:112 | `jar cfM` | scala.assembly |
-| scala | incremental | module-only | lib/scala/module.ae:300 | `cache.available()` | scala.scalac |
-| scala | cache | yes | lib/scala/module.ae:341 | `cache.put(` | scala.scalac |
+| scala | incremental | module-only | lib/scala/module.ae:304 | `cache.available()` | scala.scalac |
+| scala | cache | yes | lib/scala/module.ae:344 | `cache.put(` | scala.scalac |
 
 ### swift
 

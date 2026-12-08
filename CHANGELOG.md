@@ -24,7 +24,9 @@
   and copies it into `classes/` or `test-classes/` after removing the
   classes it wrote last time, so a deleted or renamed source also leaves no
   class behind. A hit no longer wipes the other steps' classes in a shared
-  dir. `itests/java-cache-stale-classes.sh`.
+  dir. `itests/java-cache-stale-classes.sh`. The same for `kotlinc`,
+  `kotlinc_test`, `scalac`, `scalac_test`, `groovyc`, `groovyc_test` and
+  `clojure.compile` (AOT): `itests/jvm-cache-stale-classes.sh`.
 
 ## v0.352 (2026-12-08)
 

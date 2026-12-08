@@ -290,7 +290,11 @@ builder scalac(): int {
     cp = bldr._cp_append(cp, dep_cp)
     cp = bldr._cp_append(cp, maven_cp)
 
-    cmd = scalac_cmd(compiler_cp, classes_dir, cp, argfile)
+    // Staged (bldr._out_begin): the cache blob is this compile's output only,
+    // and this step's classes from the last run are removed from classes_dir first.
+    out_step = bldr._out_step(ctx, "scalac")
+    stage = bldr._out_begin(target_dir, classes_dir, out_step)
+    cmd = scalac_cmd(compiler_cp, stage, cp, argfile)
 
     // Cache check: hash sources + compiler-cp + classpath + java
     // version, restore the classes/ tarball on hit and skip scalac.
@@ -306,15 +310,14 @@ builder scalac(): int {
             if string.length(tmp_tar) > 0 {
                 grc = cache.get(cache_key, tmp_tar)
                 if string.length(grc) == 0 {
-                    uerr = bldr._untar_into(tmp_tar, classes_dir)
+                    uerr = bldr._untar_into(tmp_tar, stage)
                     _rf = fs.remove_tree(tmp_tar)
                     if string.length(uerr) == 0 {
                         println("${mod_dir}: scalac cache hit ${cache_key}")
                         bldr._record_cache(ctx, "hit")
                         exit_code = 0
                     } else {
-                        _rt = fs.remove_tree(classes_dir)
-                        bldr._mkdirs(classes_dir)
+                        _rs = bldr._out_begin(target_dir, classes_dir, out_step)
                     }
                 } else {
                     _rf = fs.remove_tree(tmp_tar)
@@ -335,8 +338,8 @@ builder scalac(): int {
             bldr.fail(ctx, "scalac failed")
             return exit_code
         }
-        if string.length(cache_key) > 0 && bldr._dir_nonempty(classes_dir) == 1 {
-            tar_path, terr = bldr._tar_dir(classes_dir)
+        if string.length(cache_key) > 0 && bldr._dir_nonempty(stage) == 1 {
+            tar_path, terr = bldr._tar_dir(stage)
             if string.length(terr) == 0 {
                 perr = cache.put(cache_key, tar_path)
                 _rf = fs.remove_tree(tar_path)
@@ -345,6 +348,11 @@ builder scalac(): int {
                 }
             }
         }
+    }
+    oerr = bldr._out_commit(target_dir, classes_dir, out_step)
+    if string.length(oerr) > 0 {
+        bldr.fail(ctx, "scalac: copying classes into ${classes_dir} failed: ${oerr}")
+        return 1
     }
 
     // Write classpath artifact for downstream modules. Must include
@@ -464,7 +472,11 @@ builder scalac_test(): int {
     cp = bldr._cp_append(cp, dep_cp)
     cp = bldr._cp_append(cp, maven_cp)
 
-    cmd = scalac_cmd(compiler_cp, test_classes, cp, argfile)
+    // Staged (bldr._out_begin): the cache blob is this compile's output only,
+    // and this step's classes from the last run are removed from test_classes first.
+    out_step = bldr._out_step(ctx, "scalac-test")
+    stage = bldr._out_begin(target_dir, test_classes, out_step)
+    cmd = scalac_cmd(compiler_cp, stage, cp, argfile)
     // Run scalac (a plain `java -cp … dotc.Main`) on the selected JDK so it
     // reads the JDK-22+ dependency classes. Rewrite the leading `java ` only.
     if string.length(run_java) > 0 {
@@ -483,15 +495,14 @@ builder scalac_test(): int {
             if string.length(tmp_tar) > 0 {
                 grc = cache.get(cache_key, tmp_tar)
                 if string.length(grc) == 0 {
-                    uerr = bldr._untar_into(tmp_tar, test_classes)
+                    uerr = bldr._untar_into(tmp_tar, stage)
                     _rf = fs.remove_tree(tmp_tar)
                     if string.length(uerr) == 0 {
                         println("${mod_dir}: scalac (test) cache hit ${cache_key}")
                         bldr._record_cache(ctx, "hit")
                         exit_code = 0
                     } else {
-                        _rt = fs.remove_tree(test_classes)
-                        bldr._mkdirs(test_classes)
+                        _rs = bldr._out_begin(target_dir, test_classes, out_step)
                     }
                 } else {
                     _rf = fs.remove_tree(tmp_tar)
@@ -512,8 +523,8 @@ builder scalac_test(): int {
             bldr.fail(ctx, "scalac (test) failed")
             return exit_code
         }
-        if string.length(cache_key) > 0 && bldr._dir_nonempty(test_classes) == 1 {
-            tar_path, terr = bldr._tar_dir(test_classes)
+        if string.length(cache_key) > 0 && bldr._dir_nonempty(stage) == 1 {
+            tar_path, terr = bldr._tar_dir(stage)
             if string.length(terr) == 0 {
                 perr = cache.put(cache_key, tar_path)
                 _rf = fs.remove_tree(tar_path)
@@ -522,6 +533,11 @@ builder scalac_test(): int {
                 }
             }
         }
+    }
+    oerr = bldr._out_commit(target_dir, test_classes, out_step)
+    if string.length(oerr) > 0 {
+        bldr.fail(ctx, "scalac (test): copying classes into ${test_classes} failed: ${oerr}")
+        return 1
     }
 
     // Custom runner: main_class(...) runs a `object … { def main }` conformance

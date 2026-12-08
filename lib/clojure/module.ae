@@ -290,7 +290,12 @@ builder compile(): int {
     if _builder != null {
         if map.has(_builder, "main_ns") == 1 {
             ns, _ = map.get_string(_builder, "main_ns")
-            cmd = clj_aot_compile_cmd(classes_dir, cp, ns)
+
+            // Staged (bldr._out_begin): the cache blob is this compile's output only,
+            // and this step's classes from the last run are removed from classes_dir first.
+            out_step = bldr._out_step(ctx, "clojure-aot")
+            stage = bldr._out_begin(target_dir, classes_dir, out_step)
+            cmd = clj_aot_compile_cmd(stage, bldr._cp_append(stage, cp), ns)
 
             // Source set for the cache key (every .clj under src/).
             argfile = path.join(target_dir, "clj_sources.txt")
@@ -308,15 +313,14 @@ builder compile(): int {
                     if string.length(tmp_tar) > 0 {
                         grc = cache.get(cache_key, tmp_tar)
                         if string.length(grc) == 0 {
-                            uerr = bldr._untar_into(tmp_tar, classes_dir)
+                            uerr = bldr._untar_into(tmp_tar, stage)
                             _rf = fs.remove_tree(tmp_tar)
                             if string.length(uerr) == 0 {
                                 println("${mod_dir}: clojure AOT cache hit ${cache_key}")
                                 bldr._record_cache(ctx, "hit")
                                 exit_code = 0
                             } else {
-                                _rt = fs.remove_tree(classes_dir)
-                                bldr._mkdirs(classes_dir)
+                                _rs = bldr._out_begin(target_dir, classes_dir, out_step)
                             }
                         } else {
                             _rf = fs.remove_tree(tmp_tar)
@@ -338,7 +342,7 @@ builder compile(): int {
                     return exit_code
                 }
                 if string.length(cache_key) > 0 {
-                    tar_path, terr = bldr._tar_dir(classes_dir)
+                    tar_path, terr = bldr._tar_dir(stage)
                     if string.length(terr) == 0 {
                         perr = cache.put(cache_key, tar_path)
                         _rf = fs.remove_tree(tar_path)
@@ -347,6 +351,11 @@ builder compile(): int {
                         }
                     }
                 }
+            }
+            oerr = bldr._out_commit(target_dir, classes_dir, out_step)
+            if string.length(oerr) > 0 {
+                bldr.fail(ctx, "clojure AOT: copying classes into ${classes_dir} failed: ${oerr}")
+                return 1
             }
 
             _e1 = io.write_file(path.join(target_dir, ".timestamp"), "")

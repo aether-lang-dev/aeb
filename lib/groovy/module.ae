@@ -307,7 +307,11 @@ builder groovyc(): int {
         return 0
     }
 
-    cmd = string.concat(_java_opts(_builder), groovyc_cmd(groovyc_bin, classes_dir, classpath, file_list))
+    // Staged (bldr._out_begin): the cache blob is this compile's output only,
+    // and this step's classes from the last run are removed from classes_dir first.
+    out_step = bldr._out_step(ctx, "groovyc")
+    stage = bldr._out_begin(target_dir, classes_dir, out_step)
+    cmd = string.concat(_java_opts(_builder), groovyc_cmd(groovyc_bin, stage, classpath, file_list))
 
     // Cache check: hash sources + groovy jars + classpath + flags +
     // groovyc version, restore the classes/ tarball on hit and skip
@@ -324,15 +328,14 @@ builder groovyc(): int {
             if string.length(tmp_tar) > 0 {
                 grc = cache.get(cache_key, tmp_tar)
                 if string.length(grc) == 0 {
-                    uerr = bldr._untar_into(tmp_tar, classes_dir)
+                    uerr = bldr._untar_into(tmp_tar, stage)
                     os.system("rm -f '${tmp_tar}'")
                     if string.length(uerr) == 0 {
                         println("${mod_dir}: groovyc cache hit ${cache_key}")
                         bldr._record_cache(ctx, "hit")
                         exit_code = 0
                     } else {
-                        os.system("rm -rf '${classes_dir}'")
-                        bldr._mkdirs(classes_dir)
+                        _rs = bldr._out_begin(target_dir, classes_dir, out_step)
                     }
                 } else {
                     os.system("rm -f '${tmp_tar}'")
@@ -355,8 +358,8 @@ builder groovyc(): int {
         }
         // Only cache a non-empty output tree (an exit-0-but-empty compile would
         // otherwise be served as a hit with zero .class files).
-        if string.length(cache_key) > 0 && bldr._dir_nonempty(classes_dir) == 1 {
-            tar_path, terr = bldr._tar_dir(classes_dir)
+        if string.length(cache_key) > 0 && bldr._dir_nonempty(stage) == 1 {
+            tar_path, terr = bldr._tar_dir(stage)
             if string.length(terr) == 0 {
                 perr = cache.put(cache_key, tar_path)
                 os.system("rm -f '${tar_path}'")
@@ -365,6 +368,11 @@ builder groovyc(): int {
                 }
             }
         }
+    }
+    oerr = bldr._out_commit(target_dir, classes_dir, out_step)
+    if string.length(oerr) > 0 {
+        bldr.fail(ctx, "groovyc: copying classes into ${classes_dir} failed: ${oerr}")
+        return 1
     }
 
     // Publish classes + groovy runtime jars so consumers (groovyc_test,
@@ -657,7 +665,11 @@ builder groovyc_test(): int {
         return 0
     }
 
-    cmd = string.concat(_java_opts(_builder), groovyc_cmd(groovyc_bin, test_classes, classpath, file_list))
+    // Staged (bldr._out_begin): the cache blob is this compile's output only,
+    // and this step's classes from the last run are removed from test_classes first.
+    out_step = bldr._out_step(ctx, "groovyc-test")
+    stage = bldr._out_begin(target_dir, test_classes, out_step)
+    cmd = string.concat(_java_opts(_builder), groovyc_cmd(groovyc_bin, stage, classpath, file_list))
 
     // Cache check: same shape as the prod path; caches the test-classes/
     // tree. exit_code sentinel: 0 = cache hit, -1 = run groovyc below.
@@ -673,15 +685,14 @@ builder groovyc_test(): int {
             if string.length(tmp_tar) > 0 {
                 grc = cache.get(cache_key, tmp_tar)
                 if string.length(grc) == 0 {
-                    uerr = bldr._untar_into(tmp_tar, test_classes)
+                    uerr = bldr._untar_into(tmp_tar, stage)
                     os.system("rm -f '${tmp_tar}'")
                     if string.length(uerr) == 0 {
                         println("${mod_dir}: groovyc (test) cache hit ${cache_key}")
                         bldr._record_cache(ctx, "hit")
                         exit_code = 0
                     } else {
-                        os.system("rm -rf '${test_classes}'")
-                        bldr._mkdirs(test_classes)
+                        _rs = bldr._out_begin(target_dir, test_classes, out_step)
                     }
                 } else {
                     os.system("rm -f '${tmp_tar}'")
@@ -702,8 +713,8 @@ builder groovyc_test(): int {
             bldr.fail(ctx, "groovyc (test) failed")
             return rc
         }
-        if string.length(cache_key) > 0 && bldr._dir_nonempty(test_classes) == 1 {
-            tar_path, terr = bldr._tar_dir(test_classes)
+        if string.length(cache_key) > 0 && bldr._dir_nonempty(stage) == 1 {
+            tar_path, terr = bldr._tar_dir(stage)
             if string.length(terr) == 0 {
                 perr = cache.put(cache_key, tar_path)
                 os.system("rm -f '${tar_path}'")
@@ -712,6 +723,11 @@ builder groovyc_test(): int {
                 }
             }
         }
+    }
+    oerr = bldr._out_commit(target_dir, test_classes, out_step)
+    if string.length(oerr) > 0 {
+        bldr.fail(ctx, "groovyc (test): copying classes into ${test_classes} failed: ${oerr}")
+        return 1
     }
 
     // Custom runner: main_class(...) runs a plain `static void main` suite on
