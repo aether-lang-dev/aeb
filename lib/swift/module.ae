@@ -227,6 +227,12 @@ builder build_pkg(): int {
     swift = _swift_of(_builder)
     println("${mod_dir}: building (swift build)")
     cmd = build_cmd(swift, source_dir, _config_flag(_release_of(_builder)))
+    ukey, uok, uouts = bldr._uptodate_declared(ctx, _builder, "swift.build_pkg", cmd)
+    if uok == -1 { return 1 }
+    if bldr._uptodate_check(ctx, "swift.build_pkg", ukey, uok, uouts) == 1 {
+        bldr._write_artifact(ctx, "swift_build_output", path.join(source_dir, ".build"))
+        return 0
+    }
     exit_code = bldr._sh(cmd)
     if exit_code != 0 {
         println("${mod_dir}: build FAILED")
@@ -236,6 +242,7 @@ builder build_pkg(): int {
     bldr._write_artifact(ctx, "swift_build_output", path.join(source_dir, ".build"))
     println("${mod_dir}: build done")
     _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
+    if string.length(uouts) > 0 { return bldr._uptodate_record(ctx, "swift.build_pkg", ukey, uok, uouts) }
     return 0
 }
 

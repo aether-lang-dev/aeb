@@ -324,7 +324,7 @@ Grammar: gleam.deps, gleam.check, gleam.test, gleam.test_existing, gleam.build, 
 |---|---|---|---|---|---|
 | gleam | compile | delegated | lib/gleam/module.ae:307 | `build${target_flag}` | gleam.build |
 | gleam | test | delegated | lib/gleam/module.ae:301 | `test${target_flag}` | gleam.test |
-| gleam | test | delegated | lib/gleam/module.ae:840 | `"gleam test"` | gleam.test_existing |
+| gleam | test | delegated | lib/gleam/module.ae:847 | `"gleam test"` | gleam.test_existing |
 | gleam | resolve | delegated | lib/gleam/module.ae:289 | `deps download` | gleam.deps |
 | gleam | incremental | delegated | lib/gleam/module.ae:307 | `build${target_flag}` | gleam.build |
 
@@ -605,7 +605,7 @@ Grammar: swift.resolve, swift.build_pkg, swift.test, swift.generate_manifest (em
 | swift | compile | delegated | lib/swift/module.ae:89 | `build${config_flag}` | swift.build_pkg |
 | swift | test | delegated | lib/swift/module.ae:94 | `test${config_flag}` | swift.test |
 | swift | resolve | delegated | lib/swift/module.ae:84 | `package resolve` | swift.resolve |
-| swift | package | delegated | lib/swift/module.ae:236 | `swift_build_output` | swift.build_pkg |
+| swift | package | delegated | lib/swift/module.ae:233 | `swift_build_output` | swift.build_pkg |
 | swift | incremental | delegated | lib/swift/module.ae:89 | `build${config_flag}` | swift.build_pkg |
 
 ### ts

@@ -493,10 +493,15 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   calls any builder makes (`bldr._uptodate_key` / `_uptodate_check` /
   `_uptodate_record`, doc comment above them); c (all four builders), cpp,
   zig, dart.compile and moonbit.build use it (`itests/sdk-up-to-date.sh`).
-  Not wired: builders that name no output file (swift, nim, haskell, elixir,
-  erlang, gleam, webpack, angular, ...: a dir or nothing, so nothing to
-  check), test builders, `maven.plugin`, and a `bldr.up_to_date()` guard for
-  inline Aether. A `*`/`**` input skips dot-names, as in a shell.
+  Builders that write a directory or run a project's own tool (nim, elixir,
+  haskell, erlang, maven.install, javascript.build: all via `_run_project`;
+  and swift, gleam, webpack, angular) skip only when the build file declares
+  `bldr.inputs(...)`/`bldr.outputs(...)` on them (`_uptodate_declared`;
+  outputs without inputs fails the node; a directory output counts by its
+  files). Inline Aether: `fresh = bldr.up_to_date("n") { inputs() outputs() }`
+  then `bldr.mark_built("n")` (named so: `bldr.done` is the orchestrator's).
+  `itests/declared-outputs-up-to-date.sh`. Not wired: test builders,
+  `maven.plugin`. A `*`/`**` input skips dot-names, as in a shell.
   `itests/declared-task-up-to-date.sh`, `itests/pwsh-task.sh` (runs pwsh where
   it exists: GitHub's Ubuntu runners).
 - `lib/<lang>/module.ae` — language SDKs (the full list, with what

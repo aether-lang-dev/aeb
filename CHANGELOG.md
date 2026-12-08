@@ -15,6 +15,20 @@
   now three calls any builder can make (`bldr._uptodate_key`,
   `_uptodate_check`, `_uptodate_record`). `itests/sdk-up-to-date.sh`.
 
+- **`inputs(...)` / `outputs(...)` for builders that write a directory or
+  run a project's own build tool**: `nim.build`, `elixir.compile`,
+  `haskell.build`, `erlang.compile`, `maven.install`, `javascript.build`,
+  `swift.build_pkg`, `gleam.build`, `webpack.bundle`, `angular.ngc` and
+  `angular.ng_build` skip when what they declare is unchanged
+  (`import bldr (inputs, outputs)`). An output may be a directory; every
+  file in it counts. `outputs` without `inputs` fails the node: with nothing
+  to hash, an edit would be skipped.
+- **`bldr.up_to_date("name") { inputs(...) outputs(...) }`**, the same skip
+  for a step written in Aether in the build file: it returns 1 when up to
+  date; the step calls `bldr.mark_built("name")` after writing its outputs.
+  The build file is in the key, so editing the step reruns it.
+  `itests/declared-outputs-up-to-date.sh`.
+
 ### Changed
 
 - **A `*` or `**` in a task input no longer matches a name starting with

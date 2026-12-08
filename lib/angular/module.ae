@@ -78,6 +78,11 @@ builder ngc(): int {
     ngc_bin = path.join(aeb_dir, "node_modules/.bin/ngc")
     cmd = ngc_cmd(ngc_bin, tc, _builder)
 
+    ukey, uok, uouts = bldr._uptodate_declared(ctx, _builder, "angular.ngc", cmd)
+    if uok == -1 { return 1 }
+    if bldr._uptodate_check(ctx, "angular.ngc", ukey, uok, uouts) == 1 {
+        return 0
+    }
     exit_code = bldr._sh(cmd)
     if exit_code != 0 {
         println("${mod_dir}: ngc failed")
@@ -86,6 +91,7 @@ builder ngc(): int {
     }
 
     _e_ts = io.write_file(path.join(target_dir, ".timestamp"), "")
+    if string.length(uouts) > 0 { return bldr._uptodate_record(ctx, "angular.ngc", ukey, uok, uouts) }
     return 0
 }
 
@@ -111,6 +117,11 @@ builder ng_build(): int {
     ng_bin = path.join(aeb_dir, "node_modules/.bin/ng")
     cmd = ng_build_cmd(ng_bin, app_name, "production")
 
+    ukey, uok, uouts = bldr._uptodate_declared(ctx, _builder, "angular.ng_build", cmd)
+    if uok == -1 { return 1 }
+    if bldr._uptodate_check(ctx, "angular.ng_build", ukey, uok, uouts) == 1 {
+        return 0
+    }
     exit_code = bldr._sh(cmd)
     if exit_code != 0 {
         println("${mod_dir}: ng build failed")
@@ -118,5 +129,6 @@ builder ng_build(): int {
         return exit_code
     }
     println("${mod_dir}: build complete")
+    if string.length(uouts) > 0 { return bldr._uptodate_record(ctx, "angular.ng_build", ukey, uok, uouts) }
     return 0
 }

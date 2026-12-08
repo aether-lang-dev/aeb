@@ -3077,6 +3077,26 @@ env(_ctx: ptr, k: string, v: string) {
     }
 }
 
+// inputs(pattern) / outputs(path) — what a step reads and writes, for the
+// up-to-date skip. In a builder that runs one project command (nim.build,
+// elixir.compile, haskell.build, erlang.compile, maven.install,
+// javascript.build, swift.build_pkg, gleam.build, webpack.bundle,
+// angular.ngc / ng_build) they make it skip when nothing declared changed;
+// inside bldr.up_to_date("name") { } they say what an inline step reads
+// and writes. A glob's `*` stays in one dir, `**` spans dirs, neither
+// matches a dot-name; relative to the node's dir; {target_dir} and
+// {source_dir} expand. An output may be a directory: every file in it
+// counts.
+//   import bldr (inputs, outputs)
+//   nim.build() { inputs("src/**/*.nim") inputs("*.nimble") outputs("bin/app") }
+inputs(_ctx: ptr, pattern: string) {
+    _task_list_add(_ctx, "task_inputs", pattern)
+}
+
+outputs(_ctx: ptr, file_path: string) {
+    _task_list_add(_ctx, "task_outputs", file_path)
+}
+
 // step(cmd) — append a shell step. Multiple calls run sequentially,
 // fail-fast (joined with `&&`).
 step(_ctx: ptr, cmd: string) {
@@ -3368,6 +3388,65 @@ _task_run(ctx: ptr, bm: ptr, name: string, key_cmd: string, run_cmd: string) {
     return _uptodate_record(ctx, name, key, ok, outs)
 }
 
+// bldr.up_to_date(name) { inputs(...) outputs(...) } — the same skip for a
+// step written in Aether in the build file itself. 1 when it is up to date
+// (its outputs are as the last bldr.mark_built(name) left them, and nothing
+// it reads, the build file included, has changed); 0 when the step must run.
+// The step then calls bldr.mark_built(name) once it has written its outputs;
+// a step that fails, or never calls it, is never remembered as done.
+//
+//   import bldr (inputs, outputs)
+//   aeb(cap, io) {
+//       bldr.build() {
+//           fresh = bldr.up_to_date("table") {
+//               inputs("table.csv")
+//               outputs("{target_dir}/table.h")
+//           }
+//           if fresh == 0 {
+//               ...read table.csv, write table.h...
+//               bldr.mark_built("table")
+//           }
+//       }
+//   }
+//
+// The step's code is in the build file, which is part of the key, so editing
+// it reruns the step. No outputs: always 0. outputs without inputs: the
+// node fails, naming both.
+builder up_to_date(name: string): int {
+    ctx = builder_context()
+    if ctx == 0 { return 0 }
+    key, ok, outs = _uptodate_declared(ctx, _builder, name, "inline")
+    if ok == -1 { return 0 }
+    if string.length(outs) == 0 {
+        il = list.new()
+        if _builder != null && map.has(_builder, "task_inputs") == 1 { il, _ = map.get(_builder, "task_inputs") }
+        key, ok = _uptodate_key(ctx, name, "inline", il)
+    }
+    _a = map.put(ctx, "_utd_key:${name}", key)
+    _b = map.put(ctx, "_utd_ok:${name}", "${ok}")
+    _c = map.put(ctx, "_utd_outs:${name}", outs)
+    return _uptodate_check(ctx, name, key, ok, outs)
+}
+
+// bldr.mark_built(name) — the inline step bldr.up_to_date(name) guarded
+// has written its outputs: check them and remember the run. 0, or 1 after
+// failing the node (an output missing, or no up_to_date(name) before it).
+mark_built(_ctx: ptr, name: string) {
+    if _ctx == null { return 0 }
+    if map.has(_ctx, "_utd_key:${name}") == 0 {
+        mod_dir = _get(_ctx, "module_dir")
+        println("${mod_dir}: bldr.mark_built(\"${name}\") without bldr.up_to_date(\"${name}\") before it")
+        fail(_ctx, "mark_built ${name}: no up_to_date")
+        return 1
+    }
+    key, _ = map.get_string(_ctx, "_utd_key:${name}")
+    oks, _ = map.get_string(_ctx, "_utd_ok:${name}")
+    outs, _ = map.get_string(_ctx, "_utd_outs:${name}")
+    ok = 0
+    if string.equals(oks, "1") == 1 { ok = 1 }
+    return _uptodate_record(_ctx, name, key, ok, outs)
+}
+
 // The up-to-date skip, in three calls, for any builder that runs a command:
 //
 //   key, ok = bldr._uptodate_key(ctx, "compile", cmd, inputs)
@@ -3387,6 +3466,52 @@ _task_run(ctx: ptr, bm: ptr, name: string, key_cmd: string, run_cmd: string) {
 // stamp <target_dir>/.task-<name>.stamp holds that key and the hashes of the
 // outputs as the last successful run left them. A builder with no outputs
 // is never up to date. AEB_NO_UPTODATE=1 turns the skip off.
+
+// _outs_files(base, outs) — outs with each directory replaced by the files
+// under it (sorted), so a directory output is checked by its content. A
+// path that is neither stays, and fails to hash (a missing output).
+_outs_files(base: string, outs: string) {
+    if string.length(outs) == 0 { return "" }
+    parts = string.split(outs, "\n")
+    out = ""
+    i = 0
+    while i < string.array_size(parts) {
+        o = string.array_get(parts, i)
+        i = i + 1
+        ab = _task_abs(base, o)
+        add = o
+        if dir.exists(ab) == 1 { add = _sort_unique_lines(string.trim(fs.find_ext(ab, ""))) }
+        if string.length(add) > 0 {
+            if string.length(out) > 0 { out = string.concat(out, "\n") }
+            out = string.concat(out, add)
+        }
+    }
+    string.array_free(parts)
+    return out
+}
+
+// _uptodate_declared(ctx, bm, name, cmd) — the skip for a builder whose
+// inputs and outputs the build file declares (inputs(...) / outputs(...) on
+// bm). Returns key, ok, outs. With no outputs, outs is "" and the step
+// always runs. outputs without inputs fails the node (ok -1): with nothing
+// to hash, an edited source would be skipped as up to date.
+_uptodate_declared(ctx: ptr, bm: ptr, name: string, cmd: string) {
+    il = list.new()
+    ol = list.new()
+    if bm != null {
+        if map.has(bm, "task_inputs") == 1 { il, _ = map.get(bm, "task_inputs") }
+        if map.has(bm, "task_outputs") == 1 { ol, _ = map.get(bm, "task_outputs") }
+    }
+    if list.size(ol) == 0 { return "", 0, "" }
+    if list.size(il) == 0 {
+        mod_dir = _get(ctx, "module_dir")
+        println("${mod_dir}: ${name}: outputs(...) needs inputs(...) too, naming what the step reads; without them an edit would be skipped as up to date")
+        fail(ctx, "${name}: outputs without inputs")
+        return "", -1, ""
+    }
+    key, ok = _uptodate_key(ctx, name, cmd, il)
+    return key, ok, _uptodate_outs(ctx, ol)
+}
 
 // _uptodate_key(ctx, name, cmd, inputs) — the key, and 0 when it could not
 // be formed (an input missing or unreadable): then the step runs and no
@@ -3464,7 +3589,7 @@ _uptodate_check(ctx: ptr, name: string, key: string, ok: int, outs: string) {
     if ok == 1 && forced == 0 && string.length(outs) > 0 {
         stored, rerr = io.read_file(stamp_path)
         if string.length(rerr) == 0 && string.length(stored) > 0 {
-            now_outs, ook = _hash_listed(source_dir, outs)
+            now_outs, ook = _hash_listed(source_dir, _outs_files(source_dir, outs))
             if ook == 1 && string.equals(string.trim(stored), string.trim(string.concat(string.concat(key, "\n"), now_outs))) == 1 {
                 println("${mod_dir}: ${name} up to date")
                 _task_publish(ctx, name, key)
@@ -3486,7 +3611,7 @@ _uptodate_record(ctx: ptr, name: string, key: string, ok: int, outs: string) {
     target_dir = _get(ctx, "target_dir")
     stamp_path = path.join(target_dir, ".task-${name}.stamp")
     if string.length(outs) > 0 {
-        out_hashed, wok = _hash_listed(source_dir, outs)
+        out_hashed, wok = _hash_listed(source_dir, _outs_files(source_dir, outs))
         if wok == 0 {
             println("${mod_dir}: ${name}: a declared output was not written: ${string.replace_all(outs, "\n", ", ")}")
             fail(ctx, "${name}: declared output missing")
@@ -3685,6 +3810,17 @@ _run_project(ctx: ptr, bmap: ptr, default_step: string, is_test: int) {
     _mkdirs(target_dir)
 
     cmd = _run_project_cmd(source_dir, root, bmap, default_step)
+    // A build step (not a test) skips when its declared inputs and outputs
+    // say it is up to date. Named by its default command: "nimble-build".
+    ukey = ""
+    uok = 0
+    uouts = ""
+    uname = string.replace_all(string.trim(default_step), " ", "-")
+    if is_test == 0 {
+        ukey, uok, uouts = _uptodate_declared(ctx, bmap, uname, cmd)
+        if uok == -1 { return 1 }
+        if _uptodate_check(ctx, uname, ukey, uok, uouts) == 1 { return 0 }
+    }
     exit_code = _sh(cmd)
 
     if is_test == 1 {
@@ -3706,6 +3842,7 @@ _run_project(ctx: ptr, bmap: ptr, default_step: string, is_test: int) {
         return exit_code
     }
     _e2 = io.write_file(path.join(target_dir, ".timestamp"), "")
+    if string.length(uouts) > 0 { return _uptodate_record(ctx, uname, ukey, uok, uouts) }
     return 0
 }
 
