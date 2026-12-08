@@ -938,6 +938,14 @@ main() {
                 _rrc2 = map.put(rec, "rc", "1")
             }
         }
+        // A node that ran and recorded a skip (bldr.skip / an SDK skip):
+        // name it in the telemetry and for --strict-skips. Read only when
+        // the node ran (rc marker present) — begin() clears the marker on a
+        // run, so a node that did not run this time still holds an old one.
+        if file.exists(rcmark) == 1 {
+            skr = bldr._read_skip_reasons(td)
+            if string.length(skr) > 0 { _rsr = map.put(rec, "skip_reason", skr) }
+        }
         rec_status = "pass"
         if node_failed == 1 { rec_status = "fail" }
         if file.exists(rcmark) == 0 { rec_status = "skipped" }
@@ -995,6 +1003,8 @@ main() {
             println("  failures: ${failures_path}")
         }
     }
+    // --strict-skips / AEB_STRICT_SKIPS=1: a node that skipped fails the run.
+    if bldr.strict_skips(records) == 1 { exit(1) }
     if any_failed == 1 { exit(1) }
     return 0
 }

@@ -24,3 +24,15 @@ the top of `aeb(cap)`. `bldr.begin()` is the lower-level per-module entry the
 orchestrator uses; a hand-written `.build.ae` almost always wants `build`.
 
 Pattern: literal-name `begin`
+
+## `skip` says "nothing tested here"; a println does not
+
+When a node cannot test anything on this box (a toolchain, an extension or a
+runtime it needs is absent), call `bldr.skip("why")` inside the
+`bldr.build() { ... }` block and `return 0`. It prints
+`<dir>: SKIPPED — <why>`, the telemetry row reads SKIPPED and the block
+names the node, and `aeb --strict-skips` (or `AEB_STRICT_SKIPS=1`) makes the
+run fail. A hand-rolled `println("x: SKIPPED ...")` + `return 0` is a plain
+pass to aeb: a presubmit goes green having tested nothing.
+
+Pattern: literal-name `skip`

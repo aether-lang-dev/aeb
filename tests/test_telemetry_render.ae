@@ -9,7 +9,7 @@ import std.os
 import std.list
 import std.map
 
-import bldr(_format_telemetry_line, render_telemetry, render_telemetry_json, render_tests_json)
+import bldr(_format_telemetry_line, render_telemetry, render_telemetry_json, render_tests_json, _skipped_summary, _strict_skips_on, strict_skips)
 
 _record(lbl: string, type_word: string, wall_ms: int, cache: string) {
     r = map.new()
@@ -442,6 +442,75 @@ main() {
             out = render_telemetry(recs, 3400)
             spec.assert_contains(out, "28/30 FAIL", "full: count trailer")
             spec.assert_contains(out, "- case one", "full: fail-name detail")
+        }
+    }
+
+    spec.describe(fw, "skipped nodes (bldr.skip / SDK skips) and --strict-skips") {
+        spec.it("a skipped node's row says SKIPPED, not 0/0 PASS, and the block names it") callback {
+            recs = list.new()
+            r = _record("tests:php", "tests", 20, "n/a")
+            map.put(r, "test_passed", "0")
+            map.put(r, "test_failed", "0")
+            map.put(r, "test_skipped", "1")
+            map.put(r, "status", "passed")
+            map.put(r, "skip_reason", "ext-ffi is not loaded")
+            list.add(recs, r)
+            list.add(recs, _record("core", "build", 10, "miss"))
+            os.setenv("AEB_REPORT", "")
+            out = render_telemetry(recs, 30)
+            spec.assert_contains(out, "[n/a] SKIPPED", "row: SKIPPED")
+            spec.assert_true(1 - string.contains(out, "0/0 PASS"), "row: no 0/0 PASS")
+            spec.assert_contains(out, "SKIPPED: 1 target\n  tests: php — ext-ffi is not loaded", "block names it")
+            spec.assert_true(1 - string.contains(out, "FAILED"), "still green")
+        }
+        spec.it("no skip -> no SKIPPED lines") callback {
+            recs = list.new()
+            list.add(recs, _record("core", "build", 10, "miss"))
+            out = render_telemetry(recs, 10)
+            spec.assert_true(1 - string.contains(out, "SKIPPED"), "no SKIPPED")
+            spec.assert_str_eq(_skipped_summary(recs), "", "empty summary")
+        }
+        spec.it("two reasons on one node, two nodes") callback {
+            recs = list.new()
+            a = _record("tests:a", "tests", 1, "n/a")
+            map.put(a, "skip_reason", "one\ntwo")
+            list.add(recs, a)
+            b = _record("b", "build", 1, "n/a")
+            map.put(b, "skip_reason", "three")
+            list.add(recs, b)
+            spec.assert_str_eq(_skipped_summary(recs),
+                "SKIPPED: 2 targets\n  tests: a — one\n  tests: a — two\n  build: b — three", "summary")
+        }
+        spec.it("JSON carries skip_reason only where there is one") callback {
+            recs = list.new()
+            a = _record("tests:a", "tests", 1, "n/a")
+            map.put(a, "skip_reason", "no php")
+            list.add(recs, a)
+            list.add(recs, _record("b", "build", 1, "n/a"))
+            j = render_telemetry_json(recs, 2)
+            spec.assert_contains(j, "\"skip_reason\":\"no php\"", "json skip_reason")
+            spec.assert_true(string.contains(j, "\"label\":\"b\",\"type\":\"build\"") == 1, "b present")
+        }
+        spec.it("AEB_STRICT_SKIPS values") callback {
+            spec.assert_true(_strict_skips_on("1"), "1 on")
+            spec.assert_true(_strict_skips_on("yes"), "yes on")
+            spec.assert_true(1 - _strict_skips_on(""), "unset off")
+            spec.assert_true(1 - _strict_skips_on("0"), "0 off")
+            spec.assert_true(1 - _strict_skips_on("false"), "false off")
+        }
+        spec.it("strict_skips: 1 only when strict is on AND a node skipped") callback {
+            skipped = list.new()
+            a = _record("tests:a", "tests", 1, "n/a")
+            map.put(a, "skip_reason", "no php")
+            list.add(skipped, a)
+            clean = list.new()
+            list.add(clean, _record("b", "build", 1, "n/a"))
+            os.setenv("AEB_STRICT_SKIPS", "")
+            spec.assert_true(strict_skips(skipped) == 0, "default: a skip is green")
+            os.setenv("AEB_STRICT_SKIPS", "1")
+            spec.assert_true(strict_skips(skipped) == 1, "strict: a skip fails")
+            spec.assert_true(strict_skips(clean) == 0, "strict: no skip, green")
+            os.setenv("AEB_STRICT_SKIPS", "")
         }
     }
 

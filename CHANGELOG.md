@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`bldr.skip(reason)`**, for a node with nothing it can test on this box (a
+  toolchain or extension absent): prints `<dir>: SKIPPED — <reason>`, keeps
+  the node green, and records the skip, so its telemetry row reads `SKIPPED`
+  (not `0/0 PASS`), the block lists skipped nodes and why, and the telemetry
+  JSON row carries `skip_reason`. SDK skips (`skip_below_jdk`, absent
+  Erlang/LFE/Pharo/Crystal) are recorded the same way.
+- **`--strict-skips` / `AEB_STRICT_SKIPS=1`**: a run in which any node
+  skipped exits non-zero, naming the skipped nodes and their reasons. Default
+  unchanged (a skip is green). `itests/strict-skips.sh`.
+
 ## v0.352 (2026-12-08)
 
 ### Added

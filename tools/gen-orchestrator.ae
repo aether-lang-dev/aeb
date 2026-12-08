@@ -127,6 +127,8 @@ main() {
     println("        map.put(rec, \"test_skipped\", string.from_int(tsk))")
     println("        map.put(rec, \"test_has_report\", string.from_int(bldr._read_test_report_flag(td)))")
     println("    }")
+    println("    skr = bldr._read_skip_reasons(td)")
+    println("    if string.length(skr) > 0 { map.put(rec, \"skip_reason\", skr) }")
     println("    tfn = bldr._read_test_failures(td)")
     println("    if string.length(tfn) > 0 {")
     println("        map.put(rec, \"test_failed_names\", tfn)")
@@ -211,6 +213,9 @@ main() {
     println("        _artj_err = fs.write_atomic(_artifacts_json, string.bytes(_artj_body))")
     println("    }")
     println("    println(bldr.render_telemetry(_records, _total_ms))")
+    // --strict-skips / AEB_STRICT_SKIPS=1: a node that skipped fails the run
+    // (all-in-one mode; per-node, aeb-driver makes the same call).
+    println("    if bldr.strict_skips(_records) == 1 { exit(1) }")
     println("    }")
     // NOTE (aeb#9): structured node-failure capture (target/_aeb/_failures.jsonl)
     // is written by aeb-driver, the DEFAULT run path. This all-in-one in-process

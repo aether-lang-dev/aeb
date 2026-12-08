@@ -903,6 +903,12 @@ while [[ $i -le $# ]]; do
         fi
         export AEB_INTENT_JSON="${!i}"
         export AEB_TRACE_INTENT=1   # naming an output implies --trace-intent
+    elif [[ "$a" == "--strict-skips" ]]; then
+        # A node that skipped (bldr.skip("why") or an SDK's toolchain-absent
+        # skip) fails the run, after the telemetry block lists every skipped
+        # node and why. Default off: a skip is green. CI that must not pass
+        # having tested nothing turns this on. Same as AEB_STRICT_SKIPS=1.
+        export AEB_STRICT_SKIPS=1
     elif [[ "$a" == "--locked" ]]; then
         # Nothing is generated or written into the source tree: a Maven
         # coordinate with no node yet, or a BOM-managed version not yet written

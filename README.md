@@ -1081,6 +1081,39 @@ targets that ran (independent of cache outcome) — one `<n> <type>`
 clause per distinct verbatim type, first-seen order; types with no
 targets are simply not shown.
 
+#### Skipped nodes (`bldr.skip`, `--strict-skips`)
+
+A node that has nothing it can test on this box (a toolchain, an extension
+or a runtime it needs is absent) says so with `bldr.skip(reason)` inside its
+`bldr.build() { ... }` block, then returns 0:
+
+```aether
+aeb(cap, os) {
+    bldr.build() {
+        dep("core/.build.ae")
+        if os.system("php -r 'exit(extension_loaded(\"ffi\") ? 0 : 1);'") != 0 {
+            bldr.skip("ext-ffi is not loaded (install php-ffi, set extension=ffi)")
+            return 0
+        }
+        // ... run the tests
+    }
+}
+```
+
+The node prints `php: SKIPPED — <reason>` and stays green, but aeb
+knows it skipped: its row reads `SKIPPED` instead of `0/0 PASS`, the block
+lists every skipped node and why before the verdict
+(`SKIPPED: 1 target` / `  tests: php — ext-ffi is not loaded ...`), and the
+telemetry JSON row carries `"skip_reason"`. An SDK's own skips
+(`skip_below_jdk(N)`, an absent Erlang/LFE/Pharo/Crystal toolchain) are
+recorded the same way. A hand-rolled `println("php: SKIPPED ...")` +
+`return 0` is none of this: to aeb it is a pass.
+
+`aeb --strict-skips` (or `AEB_STRICT_SKIPS=1`) makes any skip fail the run:
+after the telemetry block it prints the skipped nodes and their reasons and
+exits non-zero. Default off, so a skip is green unless a presubmit asks for
+the stricter verdict. `itests/strict-skips.sh` pins both.
+
 #### Machine-readable build outputs
 
 CI systems can request JSON sidecar files without changing what aeb
