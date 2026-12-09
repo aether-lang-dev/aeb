@@ -2,7 +2,7 @@
 // list, the key text, and the path helpers.
 import std.spec
 import std.string
-import bldr(_path_glob_match, _sort_unique_lines, _task_key_text, _task_dirs, _task_abs, _has_wildcard)
+import bldr(_path_glob_match, _sort_unique_lines, _task_key_text, _task_dirs, _task_abs, _has_wildcard, _test_stamp_text, _test_stamp_parse, _kv_int)
 
 main() {
     fw = spec.init()
@@ -57,6 +57,31 @@ main() {
         }
         spec.it("changes when the command does") callback {
             spec.assert_false(string.equals(_task_key_text("g", "make a", "", "", ""), _task_key_text("g", "make b", "", "", "")) == 1, "cmd in key")
+        }
+    }
+
+    spec.describe(fw, "test stamps") {
+        spec.it("round-trips the counts for the same key") callback {
+            p, f, s, r, ok = _test_stamp_parse(_test_stamp_text("k1", 14, 0, 2, 1), "k1")
+            spec.assert_eq(ok, 1, "ok")
+            spec.assert_eq(p, 14, "passed")
+            spec.assert_eq(f, 0, "failed")
+            spec.assert_eq(s, 2, "skipped")
+            spec.assert_eq(r, 1, "report")
+        }
+        spec.it("refuses another key, a failure, or a damaged stamp") callback {
+            _p, _f, _s, _r, ok1 = _test_stamp_parse(_test_stamp_text("k1", 1, 0, 0, 1), "k2")
+            spec.assert_eq(ok1, 0, "other key")
+            _p2, _f2, _s2, _r2, ok2 = _test_stamp_parse(_test_stamp_text("k1", 1, 1, 0, 1), "k1")
+            spec.assert_eq(ok2, 0, "a failure")
+            _p3, _f3, _s3, _r3, ok3 = _test_stamp_parse("k1\ntests passed=x failed=0 skipped=0 report=1\n", "k1")
+            spec.assert_eq(ok3, 0, "not a number")
+            _p4, _f4, _s4, _r4, ok4 = _test_stamp_parse("k1\n", "k1")
+            spec.assert_eq(ok4, 0, "no counts")
+        }
+        spec.it("_kv_int") callback {
+            spec.assert_eq(_kv_int("tests passed=3 failed=0", "failed"), 0, "zero")
+            spec.assert_eq(_kv_int("tests passed=3", "skipped"), -1, "absent")
         }
     }
 

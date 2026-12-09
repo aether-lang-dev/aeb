@@ -14,6 +14,9 @@
 #   6. Editing an input reruns it; editing the build file reruns it.
 #   7. A step that does not call mark_built is not remembered: it reruns.
 #   8. mark_built without up_to_date fails the node.
+#   Many inputs (the 2026-12-09 sort lost lines from long lists):
+#   9. 30 inputs written in reverse order: an edit to each of three, early,
+#      middle and late, reruns the step.
 #
 # Usage: ./itests/declared-outputs-up-to-date.sh
 # Exit: 0 if every assertion passed; 1 otherwise.
@@ -122,6 +125,36 @@ aeb(cap) {
 AE
 run inl/.build.ae
 if [ "$(rc)" != 0 ] && said "without bldr.up_to_date"; then pass "8. mark_built without up_to_date fails"; else fail "8. rc=$(rc)"; show; fi
+
+echo "many inputs"
+mkdir -p "$W/many/in"
+for i in $(seq 29 -1 0); do echo "v$i" > "$W/many/in/f$(printf %02d "$i").txt"; done
+cat > "$W/many/.build.ae" <<'AE'
+import javascript
+import bldr (step, inputs, outputs)
+aeb(cap) {
+    bldr.build() {
+        javascript.build() {
+            step("mkdir -p dist && cat in/*.txt > dist/all.txt && echo ran >> ../many-runs.txt")
+            inputs("in/*.txt")
+            outputs("dist")
+        }
+    }
+}
+AE
+mruns() { wc -l < "$W/many-runs.txt" 2>/dev/null | tr -d ' ' || echo 0; }
+run many/.build.ae
+run many/.build.ae
+missed=""
+[ "$(mruns)" = 1 ] || missed="second run ran"
+want=1
+for f in 00 14 29; do
+    echo edited >> "$W/many/in/f$f.txt"
+    run many/.build.ae
+    want=$((want + 1))
+    [ "$(mruns)" = "$want" ] || { missed="$missed f$f"; want=$(mruns); }
+done
+if [ -z "$missed" ]; then pass "9. an edit to any of 30 inputs reruns"; else fail "9. not rerun:$missed"; show; fi
 
 echo
 if [ "$FAILURES" -eq 0 ]; then echo "declared-outputs-up-to-date: all passed"; exit 0; fi

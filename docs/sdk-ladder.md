@@ -208,7 +208,7 @@ Grammar: bash.test, bash.run, bash.fixture_seed, bash.fixture_server
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | bash | test | aeb | lib/bash/module.ae:328 | `"bash ${script_path}"` | bash.test |
-| bash | test | aeb | lib/bash/module.ae:748 | `bash_chain_cmd` | bash.test |
+| bash | test | aeb | lib/bash/module.ae:742 | `bash_chain_cmd` | bash.test |
 
 ### c
 
@@ -468,10 +468,10 @@ Grammar: maven.test, maven.install (project forms: drive an existing pom.xml); m
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | maven | resolve | aeb | lib/maven/module.ae:65 | `java -jar ${resolver_jar}` | maven.resolve |
-| maven | test | delegated | lib/maven/module.ae:947 | `mvn -q test` | maven.test |
-| maven | package | delegated | lib/maven/module.ae:954 | `mvn -q -DskipTests install` | maven.install |
+| maven | test | delegated | lib/maven/module.ae:957 | `mvn -q test` | maven.test |
+| maven | package | delegated | lib/maven/module.ae:964 | `mvn -q -DskipTests install` | maven.install |
 | maven | incremental | delegated | lib/maven/module.ae:198 | `mvn -q` | maven.install |
-| maven | compile | delegated | lib/maven/module.ae:888 | `mvn -B -q -f` | maven.plugin |
+| maven | compile | delegated | lib/maven/module.ae:889 | `mvn -B -q -f` | maven.plugin |
 | maven | cache | yes | lib/maven/module.ae:334 | `cache.available()` | maven.resolve |
 
 ### moonbit

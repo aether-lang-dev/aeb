@@ -51,7 +51,7 @@ the two in step.)
 | Build-graph topology | ✓ File-based DAG via `dep("path")`, scanned without compilation. |
 | Multi-language polyglot | ✓ One SDK per language under `lib/`; the full list, and which steps each one does itself versus hands to the language's own build tool, is in the [SDK ladder](docs/sdk-ladder.md). |
 | Cross-language FFI artifacts | ✓ JNI / cdylib / shared-lib handoff wired (Java→Rust, Java→Go, C#→Rust, Python→Rust, …). |
-| Local incremental cache | ✓ Content-addressed (sha256), whole-module. Wired into `aether`, `java`, `kotlin`, `scala`, `groovy`, `clojure` (only `compile` with `main_ns`), `maven`, `go`, `rust` (only the single cdylib), `dotnet` (not test projects) and `ts` (`ts.tsc` and `ts.tsc_files`, not `mocha`). The other SDKs (`c`, `cpp`, `zig`, `swift`, `nim`, `d`, `crystal`, `javascript`, `pnpm`, `jest`, `webpack`, `angular`, ...) do not use it; see the [ladder](docs/sdk-ladder.md). Any command, in any SDK or none: `sh.task("x") { inputs(...) outputs(...) step(...) }` (or `pwsh.task`) is skipped when its inputs, commands, build file and upstream tasks are unchanged and its outputs are as it left them (`itests/declared-task-up-to-date.sh`). The same up-to-date skip (no shared store) is in `c`, `cpp`, `zig`, `dart.compile` and `moonbit.build` (`itests/sdk-up-to-date.sh`); in builders that run a project's own tool (`nim.build`, `elixir.compile`, `swift.build_pkg`, `gleam.build`, `webpack.bundle`, ...) when the build file declares `inputs(...)`/`outputs(...)`; and in Aether written in the build file, through `bldr.up_to_date("name") { ... }` and `bldr.mark_built("name")` (`itests/declared-outputs-up-to-date.sh`). |
+| Local incremental cache | ✓ Content-addressed (sha256), whole-module. Wired into `aether`, `java`, `kotlin`, `scala`, `groovy`, `clojure` (only `compile` with `main_ns`), `maven`, `go`, `rust` (only the single cdylib), `dotnet` (not test projects) and `ts` (`ts.tsc` and `ts.tsc_files`, not `mocha`). The other SDKs (`c`, `cpp`, `zig`, `swift`, `nim`, `d`, `crystal`, `javascript`, `pnpm`, `jest`, `webpack`, `angular`, ...) do not use it; see the [ladder](docs/sdk-ladder.md). Any command, in any SDK or none: `sh.task("x") { inputs(...) outputs(...) step(...) }` (or `pwsh.task`) is skipped when its inputs, commands, build file and upstream tasks are unchanged and its outputs are as it left them (`itests/declared-task-up-to-date.sh`). The same up-to-date skip (no shared store) is in `c`, `cpp`, `zig`, `dart.compile` and `moonbit.build` (`itests/sdk-up-to-date.sh`); in builders that run a project's own tool (`nim.build`, `elixir.compile`, `swift.build_pkg`, `gleam.build`, `webpack.bundle`, ...) and `maven.plugin` when the build file declares `inputs(...)`/`outputs(...)`; in test steps with declared `inputs(...)` (`bash.test`, `aether.program_test`, `maven.test`, ...; `itests/test-up-to-date.sh`); and in Aether written in the build file, through `bldr.up_to_date("name") { ... }` and `bldr.mark_built("name")` (`itests/declared-outputs-up-to-date.sh`). |
 | Affected-target detection | ✓ `aeb --since <ref>` builds only impacted targets; `--print-affected` lists them. |
 | Dependency resolution (transitive) | ◐ aeb's own resolver covers Maven only (`lib/maven` and `aeb mvn add`, on `aeb-resolve.jar`); the JVM SDKs use it. Rust crates.io closures are resolved once by `cargo metadata` at `aeb cargo add` and then built by aeb with rustc. npm/pnpm, NuGet and Python are delegated to `pnpm`/`npm`, `dotnet build` restore and `pip install`. See the [ladder](docs/sdk-ladder.md). |
 | Build graph visualisation | ✓ `aeb --graph` (DOT / Mermaid). |
@@ -686,6 +686,29 @@ as one unit: in one `/bin/sh` joined with `&&` for `sh.task`; for
 `pwsh.task`, as a `.ps1` run by `pwsh -File` that stops at a failing cmdlet
 or at a program's non-zero exit (`pwsh` must be on PATH). The catch is the usual one: a file the
 command reads but you did not declare cannot rerun it.
+
+Tests can skip the same way. Declare what a test step reads, and it is
+skipped while that, its scripts or test binary, and its command are as they
+were when every test last passed; the skipped run still reports the counts
+(`2/2 PASS`, marked `[up-to-date]`). It is opt-in: with no `inputs(...)`
+the tests run every time, and a failing run is never remembered. Wired into
+`bash.test`, `aether.program_test` and the project test builders
+(`maven.test`, `nim.test`, `elixir.test`, ...):
+
+```aether
+import bash
+import bldr (inputs)
+
+aeb(cap) {
+    bldr.build() {
+        bash.test() {
+            script("test_cli.sh")
+            inputs("lib/*.sh")       // what the scripts source
+            inputs("fixtures/**")
+        }
+    }
+}
+```
 
 ### Named target sets (`.presubmit.ae`)
 

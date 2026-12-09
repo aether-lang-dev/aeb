@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Added
+
+- **Test steps skip when up to date, opt-in.** A test builder whose build
+  file declares `inputs(...)` (`import bldr (inputs)`) is skipped while
+  those inputs, its scripts or test binary, its command and the build file
+  are as they were when every test last passed. The skipped run records
+  the same counts, so the row reads `2/2 PASS [up-to-date]`. A failing run
+  is never remembered; `AEB_NO_UPTODATE=1` runs everything. In `bash.test`,
+  `aether.program_test` and the project test builders (`maven.test`,
+  `nim.test`, `elixir.test`, `javascript.test` with a step, ...). Not yet in
+  junit5, cargo, pytest and the other runners with their own builders.
+  `itests/test-up-to-date.sh`.
+- **`maven.plugin` skips when up to date** given `inputs(...)` and
+  `outputs(...)`; the generated pom, with every `config(...)` value, is in
+  the key. `itests/maven-plugin-step.sh`.
+- **`tests/test_uptodate_key.ae`**: an edit to any one of 40 inputs moves
+  the up-to-date key, and a file deleted from a 40-file directory output is
+  seen. It fails on the code before the sort fix below; the itests, with two
+  or three inputs each, did not. `itests/declared-outputs-up-to-date.sh`
+  gains a 30-input case.
+
 ### Fixed
 
 - **An up-to-date step is no longer skipped after an input it names changed.**

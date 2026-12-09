@@ -733,6 +733,18 @@ builder test(): int {
         }
     }
 
+    // Up to date when the build file declares inputs(...) and none of them,
+    // the scripts or the hooks changed since every script last passed.
+    ucmd = "jobs=${jobs_str}"
+    ui = 0
+    while ui < n {
+        us, _ = list.get_string(scripts, ui)
+        ucmd = string.concat(ucmd, "\n${bash_chain_cmd(pre_cmds, _resolve_script_path(source_dir, us), post_cmds)}")
+        ui = ui + 1
+    }
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "bash.test", ucmd, scripts)
+    if ufresh == 1 { return 0 }
+
     println("${mod_dir}: running ${n} bash tests")
     passed = 0
     failed = 0
@@ -759,6 +771,7 @@ builder test(): int {
     }
 
     bldr._record_test_result(ctx, passed, failed)
+    _ur = bldr._uptodate_test_record(ctx, "bash.test", ukey, uok)
 
     // Fire on_failure(...) hooks once if any script failed. Commands
     // see $AEB_TEST_PASSED / _FAILED / _TOTAL / $AEB_MODULE_DIR via

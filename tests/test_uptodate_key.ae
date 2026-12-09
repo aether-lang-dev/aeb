@@ -1,0 +1,129 @@
+// The up-to-date skip's key and output hashes hold every file they name.
+//
+// 2026-12-09: bldr._sort_unique_lines lost and repeated lines once a list
+// was long or out of order, so the key hashed a few of a step's inputs and
+// an edit to the rest was skipped as up to date (sae-driver on cachyos).
+// The itests that pinned the skip used two or three inputs and stayed
+// green. Here: 40 inputs written in reverse order across nested dirs, and
+// for each one in turn, an edit must move the key and undoing it must move
+// it back. Same for a directory output: deleting any one of its files must
+// change what the stamp compares.
+import std.string
+import std.io
+import std.fs
+import std.list
+import std.map
+import std.path
+
+import std.spec
+import bldr
+import bldr(_sh, _sh_capture)
+
+_n() -> int { return 40 }
+
+_mktempdir() {
+    raw, _err = _sh_capture("mktemp -d")
+    d = string.trim(raw)
+    nat, _nerr = _sh_capture("cygpath -m ${d} 2>/dev/null")
+    n = string.trim(nat)
+    if string.length(n) > 0 { return n }
+    return d
+}
+
+// _rel(i) — the i-th input, relative to the node's dir. Every fourth is a
+// directory deeper, so `**` has to reach it.
+_rel(i: int) -> string {
+    k = _n() - 1 - i
+    name = "f${k}.txt"
+    if k < 10 { name = "f0${k}.txt" }
+    if i % 4 == 3 { return "src/deep/er/${name}" }
+    return "src/${name}"
+}
+
+_ctx(dir: string) {
+    ctx = map.new()
+    _a = map.put(ctx, "module_dir", "app")
+    _b = map.put(ctx, "source_dir", dir)
+    _c = map.put(ctx, "target_dir", path.join(dir, "target"))
+    _d = map.put(ctx, "root", dir)
+    _e = map.put(ctx, "deps", list.new())
+    return ctx
+}
+
+_key(ctx: ptr) {
+    il = list.new()
+    _a = list.add(il, "src/**/*.txt")
+    _b = list.add(il, "z.cfg")
+    k, ok = bldr._uptodate_key(ctx, "t", "cmd", il)
+    return k, ok
+}
+
+main() {
+    fw = spec.init()
+    tmp = _mktempdir()
+    _sh("mkdir -p '${tmp}/src/deep/er' '${tmp}/out/a/b'")
+    i = 0
+    while i < _n() {
+        _w = fs.write_atomic(path.join(tmp, _rel(i)), string.bytes("v${i}\n"))
+        _o = fs.write_atomic(path.join(tmp, "out/a/b/o${_n() - i}.bin"), string.bytes("o${i}\n"))
+        i = i + 1
+    }
+    _z = fs.write_atomic(path.join(tmp, "z.cfg"), string.bytes("cfg\n"))
+    _bf = fs.write_atomic(path.join(tmp, ".build.ae"), string.bytes("// node\n"))
+    ctx = _ctx(tmp)
+
+    spec.describe(fw, "_uptodate_key") {
+        spec.it("forms a key over 40 inputs, the same each time") callback {
+            k1, ok1 = _key(ctx)
+            k2, ok2 = _key(ctx)
+            spec.assert_eq(ok1, 1, "key formed")
+            spec.assert_eq(ok2, 1, "key formed again")
+            spec.assert_str_eq(k1, k2, "stable")
+        }
+        spec.it("moves when any one input is edited, and back when undone") callback {
+            base, _ = _key(ctx)
+            missed = ""
+            j = 0
+            while j < _n() {
+                p = path.join(tmp, _rel(j))
+                _e = fs.write_atomic(p, string.bytes("edited\n"))
+                k, ok = _key(ctx)
+                if ok != 1 || string.equals(k, base) == 1 { missed = string.concat(missed, " ${_rel(j)}") }
+                _r = fs.write_atomic(p, string.bytes("v${j}\n"))
+                k2, _ = _key(ctx)
+                if string.equals(k2, base) == 0 { missed = string.concat(missed, " ${_rel(j)}(undo)") }
+                j = j + 1
+            }
+            spec.assert_str_eq(missed, "", "inputs whose edit left the key alone")
+        }
+        spec.it("moves when the literal input or the build file is edited") callback {
+            base, _ = _key(ctx)
+            _e = fs.write_atomic(path.join(tmp, "z.cfg"), string.bytes("cfg2\n"))
+            k, _ = _key(ctx)
+            spec.assert_false(string.equals(k, base) == 1, "z.cfg")
+            _r = fs.write_atomic(path.join(tmp, "z.cfg"), string.bytes("cfg\n"))
+            _e2 = fs.write_atomic(path.join(tmp, ".build.ae"), string.bytes("// node, edited\n"))
+            k2, _ = _key(ctx)
+            spec.assert_false(string.equals(k2, base) == 1, ".build.ae")
+            _r2 = fs.write_atomic(path.join(tmp, ".build.ae"), string.bytes("// node\n"))
+        }
+    }
+
+    spec.describe(fw, "_outs_files") {
+        spec.it("lists every file of a directory output") callback {
+            ol = list.new()
+            _a = list.add(ol, "out")
+            outs = bldr._uptodate_outs(ctx, ol)
+            files = bldr._outs_files(tmp, outs)
+            spec.assert_eq(string.array_size(string.split(files, "\n")), _n(), "40 files")
+            base, ok = bldr._hash_listed(tmp, files)
+            spec.assert_eq(ok, 1, "hashed")
+            _rm = fs.remove_tree(path.join(tmp, "out/a/b/o1.bin"))
+            after, _ = bldr._hash_listed(tmp, bldr._outs_files(tmp, outs))
+            spec.assert_false(string.equals(after, base) == 1, "a deleted file is seen")
+        }
+    }
+
+    _sh("rm -rf '${tmp}'")
+    return spec.run_summary(fw)
+}

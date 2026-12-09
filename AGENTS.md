@@ -508,8 +508,18 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   outputs without inputs fails the node; a directory output counts by its
   files). Inline Aether: `fresh = bldr.up_to_date("n") { inputs() outputs() }`
   then `bldr.mark_built("n")` (named so: `bldr.done` is the orchestrator's).
-  `itests/declared-outputs-up-to-date.sh`. Not wired: test builders,
-  `maven.plugin`. A `*`/`**` input skips dot-names, as in a shell.
+  `itests/declared-outputs-up-to-date.sh`; `maven.plugin` the same way (the
+  pom is in the key). Test steps: opt-in by `inputs(...)` alone
+  (`_uptodate_test_check`/`_uptodate_test_record`): the stamp holds the key
+  and the counts the passing run added, a skip records them again so the row
+  still reads `2/2 PASS`, and only a run with no failure stamps. Wired into
+  `_run_project`'s tests, `bash.test` (scripts are inputs too) and
+  `aether.program_test` (its binary is); the other test builders (junit5,
+  cargo test, pytest, ...) are not. `itests/test-up-to-date.sh`.
+  `tests/test_uptodate_key.ae` edits each of 40 inputs and deletes an output
+  file, checking the key moves: the itests used two or three inputs and
+  stayed green through the 2026-12-09 sort bug. A `*`/`**` input skips
+  dot-names, as in a shell.
   `itests/declared-task-up-to-date.sh`, `itests/pwsh-task.sh` (runs pwsh where
   it exists: GitHub's Ubuntu runners).
 - `lib/<lang>/module.ae` — language SDKs (the full list, with what
@@ -581,8 +591,8 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   the lifecycle made it), then `mvn -B -q -f <pom> g:a:v:goal`. Maven does
   the job; the DAG decides the order. What a plugin would add to the model is
   a setter on the consumer: `java.javac() { source_root(dir) }`. It fails
-  rather than skips without mvn. No up-to-date skip yet (declared inputs and
-  outputs). `itests/maven-plugin-step.sh`. The dependency-node builders
+  rather than skips without mvn. Skipped when up to date if the build file
+  declares `inputs(...)`/`outputs(...)` on it. `itests/maven-plugin-step.sh`. The dependency-node builders
   (`mvn_repo`, `jar_maven`, `pom_maven`, `jar_bundle`) live here too since
   the same day; `java.<name>` forwards.
 - `lib/webhook/module.ae` — outbound webhook trigger SDK (core, not

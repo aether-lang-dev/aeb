@@ -12,7 +12,9 @@
 #   2. java.javac compiles it through source_root(...), and Main runs.
 #   3. A config value is XML-escaped into the pom.
 #   4. A goal that fails reddens the node, naming the goal.
-#   5. Without mvn on PATH the node fails, saying so (no silent skip).
+#   5. With inputs(...) and outputs(...) declared, a second run is up to
+#      date; editing the .proto reruns the goal.
+#   6. Without mvn on PATH the node fails, saying so (no silent skip).
 #
 # SKIPs without mvn, protoc or a JDK, or when Maven cannot fetch the plugin
 # (offline with an empty ~/.m2).
@@ -73,6 +75,7 @@ JAVA
 node() {  # $1: extra config line; $2: the goal
 cat > "$W/app/.build.ae" <<AE
 import bldr
+import bldr (inputs, outputs)
 import java
 import maven
 aeb(cap) {
@@ -119,7 +122,20 @@ node '' no-such-goal
 run
 if [ "$(rc)" != 0 ] && { grep -q "no-such-goal" "$TMP/out" || logs | grep -q "no-such-goal"; }; then pass "exit $(rc), naming the goal"; else fail "a bad goal: exit $(rc)"; show; fi
 
-echo "5. no mvn on PATH"
+echo "5. declared inputs and outputs: up to date, then an edit reruns"
+node 'inputs("proto/*.proto") outputs("{target_dir}/generated-sources/protobuf")' compile
+run
+run
+UTD="maven.plugin-${PLUGIN//:/-}-compile up to date"
+if [ "$(rc)" = 0 ] && { grep -qF "$UTD" "$TMP/out" || logs | grep -qF "$UTD"; }; then pass "second run: up to date"
+else fail "not up to date: exit $(rc)"; show; fi
+sed -i 's/int32 times = 2;/int32 times = 2; string note = 3;/' "$W/app/proto/greet.proto"
+run
+GEN="$(find "$W/target" -path '*generated-sources/protobuf/demo/pb/Greet.java' 2>/dev/null | head -1)"
+if [ "$(rc)" = 0 ] && ! { grep -qF "$UTD" "$TMP/out" || logs | grep -qF "$UTD"; } && grep -q 'getNote' "$GEN" 2>/dev/null; then pass "a .proto edit reruns the goal"
+else fail "after a .proto edit: exit $(rc)"; show; fi
+
+echo "6. no mvn on PATH"
 node "" compile
 # Each PATH dir that holds an mvn is replaced by a copy of it (symlinks)
 # without mvn, so bash, git and the JDK stay reachable.

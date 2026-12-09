@@ -3625,6 +3625,135 @@ _uptodate_record(ctx: ptr, name: string, key: string, ok: int, outs: string) {
     return 0
 }
 
+// The up-to-date skip for a TEST step. Opt-in: only when the build file
+// declares inputs(...) on the test builder (what the tests read: sources,
+// fixtures, data). A test writes nothing to compare, so no outputs are
+// needed; the stamp holds the key and the counts the passing run recorded,
+// and a skipped run records those counts again, so the node still reads
+// "14/14 PASS" (and [up-to-date]). Only a run that passed every test it ran
+// writes a stamp. Not wired into every test builder: _run_project's tests,
+// bash.test and aether.program_test (which adds its test binary to the
+// inputs itself).
+//
+//   key, ok, fresh = bldr._uptodate_test_check(ctx, bm, name, cmd, extra)
+//   if fresh == 1 { return 0 }
+//   ... run the tests, record their counts ...
+//   bldr._uptodate_test_record(ctx, name, key, ok)
+//
+// extra: more inputs the builder knows of (a list, or null). With no
+// inputs declared, ok is 0 and the tests always run.
+_uptodate_test_check(ctx: ptr, bm: ptr, name: string, cmd: string, extra: ptr) {
+    il = list.new()
+    if bm != null {
+        if map.has(bm, "task_inputs") == 1 {
+            dl, _ = map.get(bm, "task_inputs")
+            i = 0
+            while i < list.size(dl) {
+                s, _ = list.get_string(dl, i)
+                _a = list.add(il, s)
+                i = i + 1
+            }
+        }
+    }
+    if list.size(il) == 0 { return "", 0, 0 }
+    if extra != null {
+        j = 0
+        while j < list.size(extra) {
+            s2, _ = list.get_string(extra, j)
+            _b = list.add(il, s2)
+            j = j + 1
+        }
+    }
+    // The counts before this step, so the record can take what it added.
+    _p0 = map.put(ctx, "_utt_p:${name}", string.from_int(_ctx_int(ctx, "_tr_passed")))
+    _f0 = map.put(ctx, "_utt_f:${name}", string.from_int(_ctx_int(ctx, "_tr_failed")))
+    _s0 = map.put(ctx, "_utt_s:${name}", string.from_int(_ctx_int(ctx, "_tr_skipped")))
+    key, ok = _uptodate_key(ctx, name, cmd, il)
+    mod_dir = _get(ctx, "module_dir")
+    target_dir = _get(ctx, "target_dir")
+    _mkdirs(target_dir)
+    stamp_path = path.join(target_dir, ".task-${name}.stamp")
+    forced = 0
+    nu = os.getenv("AEB_NO_UPTODATE")
+    if string.length(nu) > 0 && string.equals(nu, "1") == 1 { forced = 1 }
+    if ok == 1 && forced == 0 {
+        stored, rerr = io.read_file(stamp_path)
+        if string.length(rerr) == 0 && string.length(stored) > 0 {
+            p, f, sk, rep, sok = _test_stamp_parse(stored, key)
+            if sok == 1 {
+                println("${mod_dir}: ${name} up to date (${p} passed when last run)")
+                _record_test_result_r(ctx, p, f, sk, rep)
+                _task_publish(ctx, name, key)
+                _task_outcome(ctx, "up-to-date")
+                return key, ok, 1
+            }
+        }
+    }
+    _rm = fs.remove_tree(stamp_path)
+    return key, ok, 0
+}
+
+// _test_stamp_text(key, passed, failed, skipped, report) — pure.
+_test_stamp_text(key: string, passed: int, failed: int, skipped: int, report: int) -> string {
+    return "${key}\ntests passed=${passed} failed=${failed} skipped=${skipped} report=${report}\n"
+}
+
+// _test_stamp_parse(stored, key) — pure: the counts in a test stamp, and 1
+// when it was written for this key and records no failure.
+_test_stamp_parse(stored: string, key: string) {
+    lines = string.split(string.trim(stored), "\n")
+    n = string.array_size(lines)
+    if n != 2 { string.array_free(lines); return 0, 0, 0, 0, 0 }
+    k = string.concat(string.array_get(lines, 0), "")
+    t = string.concat(string.array_get(lines, 1), "")
+    string.array_free(lines)
+    if string.equals(k, key) == 0 || string.starts_with(t, "tests ") == 0 { return 0, 0, 0, 0, 0 }
+    p = _kv_int(t, "passed")
+    f = _kv_int(t, "failed")
+    s = _kv_int(t, "skipped")
+    r = _kv_int(t, "report")
+    if p < 0 || f != 0 || s < 0 || r < 0 { return 0, 0, 0, 0, 0 }
+    return p, f, s, r, 1
+}
+
+// _kv_int(line, k) — pure: the int after " k=" in a space-separated
+// line; -1 when absent or not a number.
+_kv_int(line: string, k: string) -> int {
+    words = string.split(line, " ")
+    n = string.array_size(words)
+    out = -1
+    i = 0
+    while i < n {
+        w = string.array_get(words, i)
+        pre = "${k}="
+        if string.starts_with(w, pre) == 1 {
+            v, e = string.to_int(string.substring(w, string.length(pre), string.length(w)))
+            if string.length(e) == 0 && v >= 0 { out = v }
+        }
+        i = i + 1
+    }
+    string.array_free(words)
+    return out
+}
+
+// _uptodate_test_record(ctx, name, key, ok) — after the tests ran: when
+// every test this step ran passed, write the stamp with the counts it
+// added. Returns 0.
+_uptodate_test_record(ctx: ptr, name: string, key: string, ok: int) {
+    if string.length(key) == 0 { return 0 }
+    p = _ctx_int(ctx, "_tr_passed") - _ctx_int(ctx, "_utt_p:${name}")
+    f = _ctx_int(ctx, "_tr_failed") - _ctx_int(ctx, "_utt_f:${name}")
+    s = _ctx_int(ctx, "_tr_skipped") - _ctx_int(ctx, "_utt_s:${name}")
+    if f != 0 { return 0 }
+    if ok == 1 {
+        target_dir = _get(ctx, "target_dir")
+        _w = io.write_file(path.join(target_dir, ".task-${name}.stamp"), _test_stamp_text(key, p, f, s, _ctx_int(ctx, "_tr_report")))
+    }
+    _task_publish(ctx, name, key)
+    _task_outcome(ctx, "ran")
+    return 0
+}
+
 // _task_build_files(dir) — the dot-prefixed .ae files in dir (shallow),
 // relative, newline-joined.
 _task_build_files(source_dir: string) -> string {
@@ -3809,8 +3938,9 @@ _run_project(ctx: ptr, bmap: ptr, default_step: string, is_test: int) {
     _mkdirs(target_dir)
 
     cmd = _run_project_cmd(source_dir, root, bmap, default_step)
-    // A build step (not a test) skips when its declared inputs and outputs
-    // say it is up to date. Named by its default command: "nimble-build".
+    // A build step skips when its declared inputs and outputs say it is up
+    // to date; a test step when its declared inputs do (and it passed last
+    // time). Named by its default command: "nimble-build".
     ukey = ""
     uok = 0
     uouts = ""
@@ -3819,6 +3949,11 @@ _run_project(ctx: ptr, bmap: ptr, default_step: string, is_test: int) {
         ukey, uok, uouts = _uptodate_declared(ctx, bmap, uname, cmd)
         if uok == -1 { return 1 }
         if _uptodate_check(ctx, uname, ukey, uok, uouts) == 1 { return 0 }
+    } else {
+        // A test step skips only when the build file declares its inputs.
+        tfresh = 0
+        ukey, uok, tfresh = _uptodate_test_check(ctx, bmap, uname, cmd, null)
+        if tfresh == 1 { return 0 }
     }
     exit_code = _sh(cmd)
 
@@ -3832,7 +3967,7 @@ _run_project(ctx: ptr, bmap: ptr, default_step: string, is_test: int) {
         _record_test_result(ctx, 1, 0)
         println("${mod_dir}: tests PASSED")
         _e = io.write_file(path.join(target_dir, ".timestamp"), "")
-        return 0
+        return _uptodate_test_record(ctx, uname, ukey, uok)
     }
 
     if exit_code != 0 {

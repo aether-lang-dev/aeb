@@ -3909,8 +3909,18 @@ builder program_test(): int {
     shared_libs = _collect_shared_libs(ctx)
     ld_path = _collect_ld_path(shared_libs)
 
+    // Up to date when the build file declares inputs(...) (what the test
+    // reads at run time) and they, the test binary and the command are as
+    // they were when it last passed.
+    run_cmd = test_run_cmd(bldr._env_export_prefix(_builder), bldr._dyld_env_var(), ld_path, bin_path)
+    uname = "aether.program_test-${test_stem}"
+    ubin = list.new()
+    _ub = list.add(ubin, bin_path)
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, uname, run_cmd, ubin)
+    if ufresh == 1 { return 0 }
+
     println("${mod_dir}: running Aether tests")
-    rc = bldr._sh(test_run_cmd(bldr._env_export_prefix(_builder), bldr._dyld_env_var(), ld_path, bin_path))
+    rc = bldr._sh(run_cmd)
     if rc != 0 {
         // aether.program_test runs one binary; non-zero exit = 1
         // logical failure. Exit-code-synthesised (no per-test report),
@@ -3923,7 +3933,7 @@ builder program_test(): int {
     }
     bldr._record_test_result_exitcode(ctx, 1, 0)
     println("${mod_dir}: tests PASSED")
-    return 0
+    return bldr._uptodate_test_record(ctx, uname, ukey, uok)
 }
 
 // aether.driver_test(b) — like program_test, but with binaries-
