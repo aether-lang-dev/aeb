@@ -179,6 +179,26 @@ builder test(): int {
     bldr._mkdirs(target_dir)
     env_prefix = bldr._env_export_prefix(_builder)
 
+    // Pick the runner: npx jest (if declared) else npm test.
+    test_command = npm_test_cmd(source_dir)
+    ikey_cmd = ""
+    if _builder != null {
+        if map.has(_builder, "jest_on") == 1 {
+            jflags = ""
+            if map.has(_builder, "jest_flags") == 1 { jflags, _ = map.get_string(_builder, "jest_flags") }
+            test_command = npx_jest_cmd(source_dir, jflags)
+        }
+        if map.has(_builder, "npm_install_on") == 1 {
+            ikf = ""
+            if map.has(_builder, "npm_install_flags") == 1 { ikf, _ = map.get_string(_builder, "npm_install_flags") }
+            ikey_cmd = npm_install_cmd(source_dir, ikf)
+        }
+    }
+    // Up to date (declared inputs(...)): the install and test commands; the
+    // install is skipped with the tests.
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "javascript.test", string.concat(env_prefix, "${ikey_cmd}\n${test_command}"), null)
+    if ufresh == 1 { return 0 }
+
     // Optional `npm install` first.
     if _builder != null {
         if map.has(_builder, "npm_install_on") == 1 {
@@ -194,16 +214,6 @@ builder test(): int {
         }
     }
 
-    // Pick the runner: npx jest (if declared) else npm test.
-    test_command = npm_test_cmd(source_dir)
-    if _builder != null {
-        if map.has(_builder, "jest_on") == 1 {
-            jflags = ""
-            if map.has(_builder, "jest_flags") == 1 { jflags, _ = map.get_string(_builder, "jest_flags") }
-            test_command = npx_jest_cmd(source_dir, jflags)
-        }
-    }
-
     println("${mod_dir}: running tests (node)")
     rc = bldr._sh(string.concat(env_prefix, test_command))
     if rc != 0 {
@@ -215,7 +225,7 @@ builder test(): int {
     bldr._record_test_result(ctx, 1, 0)
     println("${mod_dir}: tests PASSED")
     _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_test_record(ctx, "javascript.test", ukey, uok)
 }
 
 // javascript.pack() — `npm pack` the package into a tarball and publish the

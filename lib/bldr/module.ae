@@ -3203,7 +3203,7 @@ _seg_match(ps: ptr, pi: int, pn: int, xs: ptr, xi: int, xn: int) -> int {
 // _task_abs(base, r) — r if absolute, else base/r. (path.join does not let
 // an absolute right side win.)
 _task_abs(base: string, r: string) -> string {
-    if string.length(r) > 0 && string.substring(r, 0, 1) == "/" { return r }
+    if string.length(r) > 0 && _is_abs_path(r) == 1 { return r }
     return path.join(base, r)
 }
 
@@ -3249,6 +3249,10 @@ _task_expand(base: string, pattern: string) {
     root = base
     if string.substring(pattern, 0, 1) == "/" {
         root = string.concat("/", prefix)
+        base = ""
+    } else if _is_abs_path(pattern) == 1 {
+        // C:/... on Windows: the prefix already carries the drive.
+        root = prefix
         base = ""
     } else {
         if string.length(prefix) > 0 { root = path.join(base, prefix) }
@@ -3752,6 +3756,47 @@ _uptodate_test_record(ctx: ptr, name: string, key: string, ok: int) {
     _task_publish(ctx, name, key)
     _task_outcome(ctx, "ran")
     return 0
+}
+
+// _utt_add(l, p) — add what a test step runs to its extra inputs: a file
+// as itself, a directory as everything under it ("p/**"); "" and a path
+// that does not exist are left out (a classpath entry Maven has not
+// fetched, a dir a dep did not write), since a missing input would only
+// say so and run.
+_utt_add(l: ptr, p0: string) {
+    p = string.trim(p0)
+    if string.length(p) == 0 { return 0 }
+    if dir.exists(p) == 1 {
+        q = p
+        if string.ends_with(q, "/") == 1 { q = string.substring(q, 0, string.length(q) - 1) }
+        _a = list.add(l, string.concat(q, "/**"))
+        return 0
+    }
+    if file.exists(p) == 1 { _b = list.add(l, p) }
+    return 0
+}
+
+// _utt_add_split(l, s, sep) — _utt_add for each entry of a separated list
+// (a classpath, a PYTHONPATH, newline-joined artifact paths).
+_utt_add_split(l: ptr, s: string, sep: string) {
+    if string.length(s) == 0 { return 0 }
+    parts = string.split(s, sep)
+    n = string.array_size(parts)
+    i = 0
+    while i < n {
+        e = string.concat(string.array_get(parts, i), "")
+        _u = _utt_add(l, e)
+        i = i + 1
+    }
+    string.array_free(parts)
+    return 0
+}
+
+// _utt_list(s, sep) — a new extra-inputs list from a separated list.
+_utt_list(s: string, sep: string) -> ptr {
+    l = list.new()
+    _u = _utt_add_split(l, s, sep)
+    return l
 }
 
 // _task_build_files(dir) — the dot-prefixed .ae files in dir (shallow),

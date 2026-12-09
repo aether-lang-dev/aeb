@@ -1034,7 +1034,6 @@ builder test(): int {
     mod_dir = bldr._get(ctx, "module_dir")
 
     bldr._mkdirs(target_dir)
-    println("${mod_dir}: running tests (dotnet)")
 
     csproj = bldr._glob_first("${source_dir}/.*.generated.csproj")
     if string.length(csproj) == 0 {
@@ -1057,6 +1056,27 @@ builder test(): int {
     //  asks/dotnet-test-false-pass-and-rollforward.md)
     cmd = string.concat(_roll_forward_prefix(_builder), cmd)
     cmd = string.concat(bldr._env_export_prefix(_builder), cmd)
+    // Up to date (declared inputs(...)): dotnet test builds the project and
+    // its ProjectReferences itself, so the csproj and each direct dep's
+    // csproj and .cs sources are inputs too.
+    uextra = bldr._utt_list(csproj, "\n")
+    uroot = bldr._get(ctx, "root")
+    udeps, _ = map.get(ctx, "deps")
+    ud = 0
+    while ud < list.size(udeps) {
+        udp, _ = list.get_string(udeps, ud)
+        udir = path.join(uroot, bldr._strip_lang(udp))
+        ucs = bldr._glob_first("${udir}/.*.generated.csproj")
+        if string.length(ucs) == 0 { ucs = bldr._glob_first("${udir}/*.csproj") }
+        if string.length(ucs) > 0 {
+            _ua = bldr._utt_add(uextra, ucs)
+            _ub = list.add(uextra, "${udir}/**/*.cs")
+        }
+        ud = ud + 1
+    }
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "dotnet.test", cmd, uextra)
+    if ufresh == 1 { return 0 }
+    println("${mod_dir}: running tests (dotnet)")
     // Redirect (do NOT pipe) output to target/<module>/test_output.log so the
     // same bytes serve two roles: (1) summary parsing for telemetry, (2) a
     // durable failure record (terminal scrollback isn't reliable in CI).
@@ -1082,7 +1102,7 @@ builder test(): int {
     }
     println("${mod_dir}: tests PASSED")
     _ets = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_test_record(ctx, "dotnet.test", ukey, uok)
 }
 
 // _parse_dotnet_counts(output) — extract (passed, failed) from

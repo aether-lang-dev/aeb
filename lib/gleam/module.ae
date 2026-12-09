@@ -420,10 +420,16 @@ builder test(): int {
     mod_dir = bldr._get(ctx, "module_dir")
 
     bldr._mkdirs(target_dir)
-    println("${mod_dir}: running tests (gleam test)")
 
     gleam = _gleam_of(_builder)
     cmd = string.concat(bldr._env_export_prefix(_builder), test_cmd(gleam, source_dir, _target_flag(_target_of(_builder))))
+    // Up to date (declared inputs(...)): the resolved packages
+    // (manifest.toml) and gleam.toml are inputs too.
+    uextra = bldr._utt_list(path.join(source_dir, "manifest.toml"), "\n")
+    _ul = bldr._utt_add(uextra, path.join(source_dir, "gleam.toml"))
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "gleam.test", cmd, uextra)
+    if ufresh == 1 { return 0 }
+    println("${mod_dir}: running tests (gleam test)")
     out_path = path.join(target_dir, "test_output.log")
     // Real exit code, not tee's — see bldr._sh_tee. A bare `cmd | tee log`
     // reports tee's 0 and turns a failing suite green.
@@ -439,7 +445,7 @@ builder test(): int {
     }
     println("${mod_dir}: tests PASSED")
     _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_test_record(ctx, "gleam.test", ukey, uok)
 }
 
 // _parse_gleeunit_counts(output) — extract (passed, failed) from

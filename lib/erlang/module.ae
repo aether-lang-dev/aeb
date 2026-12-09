@@ -460,6 +460,22 @@ builder eunit(): int {
                 // 3. run mod:main([]) and halt on its result.
                 run = "cd '${source_dir}' && erl -noshell ${pa_flags} -eval '${rmod}:main([]), halt(0)'"
                 run = string.concat(bldr._env_export_prefix(_builder), run)
+                // Up to date (declared inputs(...)): the compiled test and
+                // every -pa dir it loads code from are inputs too.
+                uname = "erlang.eunit-${rmod}"
+                uextra = bldr._utt_list(target_dir, "\n")
+                if map.has(_builder, "erl_pa") == 1 {
+                    upl, _ = map.get(_builder, "erl_pa")
+                    upi = 0
+                    while upi < list.size(upl) {
+                        upd, _ = list.get_string(upl, upi)
+                        if bldr._is_abs_path(upd) == 0 { upd = path.join(source_dir, upd) }
+                        _ua = bldr._utt_add(uextra, upd)
+                        upi = upi + 1
+                    }
+                }
+                ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, uname, run, uextra)
+                if ufresh == 1 { return 0 }
                 println("${mod_dir}: running ${rmod}:main (erl)")
                 rc = bldr._sh(run)
                 if rc != 0 {
@@ -471,7 +487,7 @@ builder eunit(): int {
                 bldr._record_test_result(ctx, 1, 0)
                 println("${mod_dir}: tests PASSED")
                 _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-                return 0
+                return bldr._uptodate_test_record(ctx, uname, ukey, uok)
             }
         }
     }
@@ -484,8 +500,12 @@ builder eunit(): int {
                 source_dir = bldr._get(ctx, "source_dir")
                 target_dir = bldr._get(ctx, "target_dir")
                 bldr._mkdirs(target_dir)
+                ecmd = string.concat(bldr._env_export_prefix(_builder), escript_cmd(source_dir, sp))
+                // Up to date (declared inputs(...)): the escript is an input too.
+                ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "erlang.eunit-escript", ecmd, bldr._utt_list(path.join(source_dir, sp), "\n"))
+                if ufresh == 1 { return 0 }
                 println("${mod_dir}: running tests (escript ${sp})")
-                rc = bldr._sh(string.concat(bldr._env_export_prefix(_builder), escript_cmd(source_dir, sp)))
+                rc = bldr._sh(ecmd)
                 if rc != 0 {
                     bldr._record_test_result(ctx, 0, 1)
                     println("${mod_dir}: tests FAILED")
@@ -495,7 +515,7 @@ builder eunit(): int {
                 bldr._record_test_result(ctx, 1, 0)
                 println("${mod_dir}: tests PASSED")
                 _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-                return 0
+                return bldr._uptodate_test_record(ctx, "erlang.eunit-escript", ukey, uok)
             }
         }
     }

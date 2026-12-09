@@ -133,9 +133,12 @@ builder test(): int {
         if map.has(_builder, "crystal_spec") == 1 { spec, _ = map.get_string(_builder, "crystal_spec") }
     }
 
-    println("${mod_dir}: running tests (crystal spec)")
     run = crystal_spec_cmd(source_dir, crystal, spec)
     run = string.concat(bldr._env_export_prefix(_builder), run)
+    // Up to date (declared inputs(...)): the spec dir is an input too.
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "crystal.test", run, bldr._utt_list(path.join(source_dir, spec), "\n"))
+    if ufresh == 1 { return 0 }
+    println("${mod_dir}: running tests (crystal spec)")
     rc = bldr._sh(run)
     if rc != 0 {
         bldr._record_test_result(ctx, 0, 1)
@@ -146,7 +149,7 @@ builder test(): int {
     bldr._record_test_result(ctx, 1, 0)
     println("${mod_dir}: tests PASSED")
     _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_test_record(ctx, "crystal.test", ukey, uok)
 }
 
 // crystal.generate_manifest(b) — emit a consumer shard.yml (name, version,

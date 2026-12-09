@@ -577,6 +577,10 @@ builder mocha(test_file: string): int {
     target_base = path.join(root, "target")
     node_path = string.concat(string.concat(node_path, ":"), target_base)
 
+    // What the run loads, for the up-to-date check: this module's compiled
+    // JS, the deps' (not the whole target/ on NODE_PATH), mocha itself and
+    // the native libs.
+    uextra = bldr._utt_list(js_dir, "\n")
     dep_count = list.size(deps)
     i = 0
     while i < dep_count {
@@ -586,6 +590,7 @@ builder mocha(test_file: string): int {
         if string.length(dep_td) > 0 {
             dep_td_flat = bldr._nl_to_colon(dep_td)
             node_path = string.concat(string.concat(node_path, ":"), dep_td_flat)
+            _ut = bldr._utt_add_split(uextra, dep_td, "\n")
         }
         i = i + 1
     }
@@ -624,6 +629,11 @@ builder mocha(test_file: string): int {
         dyld_var = bldr._dyld_env_var()
     }
     run_cmd = mocha_cmd(node_path, ld_path, dyld_var, mocha_bin, _builder, test_file)
+    _um = bldr._utt_add(uextra, mocha_bin)
+    _ul = bldr._utt_add_split(uextra, ld_path, ":")
+    uname = "ts.mocha-${string.replace_all(test_file, "/", "_")}"
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, uname, run_cmd, uextra)
+    if ufresh == 1 { return 0 }
     // Tee the output so mocha's own summary can be read; the rc comes from the
     // rc file, not from tee (see bldr._sh_tee).
     bldr._mkdirs(target_dir)
@@ -652,7 +662,7 @@ builder mocha(test_file: string): int {
         return exit_code
     }
     println("${mod_dir}: tests PASSED")
-    return 0
+    return bldr._uptodate_test_record(ctx, uname, ukey, uok)
 }
 
 // --- Project-based compilation (uses existing tsconfig) ---

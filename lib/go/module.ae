@@ -510,15 +510,24 @@ builder go_test(): int {
         g = g + 1
     }
 
-    println("${mod_dir}: running Go tests")
     // For mono-module repos with pkg(), run tests from root so go.mod is found
+    go_dir = source_dir
     test_cmd = go_test_cmd(source_dir, ld_path, _builder)
     if _builder != null {
         if map.has(_builder, "pkg_pattern") == 1 {
             root = bldr._get(ctx, "root")
+            go_dir = root
             test_cmd = go_test_cmd(root, ld_path, _builder)
         }
     }
+    // Up to date (declared inputs(...)): go.mod, go.sum and the shared
+    // libraries it loads are inputs too.
+    uextra = bldr._utt_list(path.join(go_dir, "go.mod"), "\n")
+    _ul = bldr._utt_add(uextra, path.join(go_dir, "go.sum"))
+    _ul2 = bldr._utt_add_split(uextra, ld_path, ":")
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "go.go_test", test_cmd, uextra)
+    if ufresh == 1 { return 0 }
+    println("${mod_dir}: running Go tests")
     exit_code = bldr._sh(test_cmd)
     if exit_code != 0 {
         // Default `go test` output doesn't include sub-test counts
@@ -530,7 +539,7 @@ builder go_test(): int {
     }
     bldr._record_test_result(ctx, 1, 0)
     println("${mod_dir}: Go tests PASSED")
-    return 0
+    return bldr._uptodate_test_record(ctx, "go.go_test", ukey, uok)
 }
 
 // --- consumer_example: stage a bundled package + consumer, run from clean ---

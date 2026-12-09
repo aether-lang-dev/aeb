@@ -616,8 +616,15 @@ builder groovyc_test(): int {
             } else {
                 run_cmd_s = "${launcher}${jflags_s} -cp ${run_cp_s} '${script_abs}'"
             }
-            println("${mod_dir}: running script ${script_rel}")
             run_cmd_s = string.concat(bldr._env_export_prefix(_builder), run_cmd_s)
+            // Up to date (declared inputs(...)): the script, its classpath and
+            // the Groovy it runs on.
+            uname_s = "groovy.groovyc_test-script-${script_rel}"
+            uextra_s = bldr._utt_list(bldr._cp_append(gcp_s, run_cp_s), bldr._path_sep())
+            _us = bldr._utt_add(uextra_s, script_abs)
+            ukey_s, uok_s, ufresh_s = bldr._uptodate_test_check(ctx, _builder, uname_s, run_cmd_s, uextra_s)
+            if ufresh_s == 1 { return 0 }
+            println("${mod_dir}: running script ${script_rel}")
             src_rc = bldr._sh(run_cmd_s)
             if src_rc != 0 {
                 println("${mod_dir}: script ${script_rel} reported failures")
@@ -626,7 +633,7 @@ builder groovyc_test(): int {
                 return 1
             }
             bldr._record_test_result_exitcode(ctx, 1, 0)
-            return 0
+            return bldr._uptodate_test_record(ctx, uname_s, ukey_s, uok_s)
         }
     }
 
@@ -780,11 +787,16 @@ builder groovyc_test(): int {
                     ji = ji + 1
                 }
             }
-            println("${mod_dir}: running ${main_cls}")
             run_cmd = "${run_java}${jflags} -cp ${run_cp} ${main_cls}"
             // Honour env(K,V) on the run (e.g. HTMLSANITIZER_LIB for a uFFI/JNI
             // binding). Empty when no env() set — byte-identical otherwise.
             run_cmd = string.concat(bldr._env_export_prefix(_builder), run_cmd)
+            // Up to date (declared inputs(...)): the run classpath (compiled
+            // test classes, Groovy runtime, prod classes, deps).
+            uname = "groovy.groovyc_test-${main_cls}"
+            ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, uname, run_cmd, bldr._utt_list(run_cp, bldr._path_sep()))
+            if ufresh == 1 { return 0 }
+            println("${mod_dir}: running ${main_cls}")
             rrc = bldr._sh(run_cmd)
             if rrc != 0 {
                 println("${mod_dir}: ${main_cls} reported failures")
@@ -793,6 +805,7 @@ builder groovyc_test(): int {
                 return 1
             }
             bldr._record_test_result_exitcode(ctx, 1, 0)
+            return bldr._uptodate_test_record(ctx, uname, ukey, uok)
         }
     }
     return 0

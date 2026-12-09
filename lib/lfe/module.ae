@@ -159,6 +159,32 @@ builder test(): int {
     srcs = _files_str(_builder, "lfe_src", source_dir)
     tsrcs = _files_str(_builder, "lfe_test_src", source_dir)
     all = string.concat(srcs, tsrcs)
+
+    // -pa: target_dir (compiled beams) + declared pa()s.
+    pa_flags = "-pa '${target_dir}'"
+    uextra = list.new()
+    if _builder != null {
+        if map.has(_builder, "lfe_pa") == 1 {
+            pl, _ = map.get(_builder, "lfe_pa")
+            pn = list.size(pl)
+            pi = 0
+            while pi < pn {
+                pd, _ = list.get_string(pl, pi)
+                pa_flags = string.concat(pa_flags, " -pa '${pd}'")
+                _ua = bldr._utt_add(uextra, pd)
+                pi = pi + 1
+            }
+        }
+    }
+    run = lfe_run_cmd(source_dir, pa_flags, rmod)
+    run = string.concat(bldr._env_export_prefix(_builder), run)
+
+    // Up to date (declared inputs(...)): the sources it compiles, the -pa
+    // dirs, the compile and run commands. The compile is skipped too.
+    _us = bldr._utt_add_split(uextra, string.replace_all(string.trim(all), "'", ""), " ")
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "lfe.test", "lfec -o '${target_dir}'${all}\n${run}", uextra)
+    if ufresh == 1 { return 0 }
+
     if string.length(string.trim(all)) > 0 {
         if bldr._sh("lfec -o '${target_dir}'${all}") != 0 {
             bldr._record_test_result(ctx, 0, 1)
@@ -168,24 +194,7 @@ builder test(): int {
         }
     }
 
-    // 2. -pa: target_dir (compiled beams) + declared pa()s.
-    pa_flags = "-pa '${target_dir}'"
-    if _builder != null {
-        if map.has(_builder, "lfe_pa") == 1 {
-            pl, _ = map.get(_builder, "lfe_pa")
-            pn = list.size(pl)
-            pi = 0
-            while pi < pn {
-                pd, _ = list.get_string(pl, pi)
-                pa_flags = string.concat(pa_flags, " -pa '${pd}'")
-                pi = pi + 1
-            }
-        }
-    }
-
-    // 3. run mod:main([]).
-    run = lfe_run_cmd(source_dir, pa_flags, rmod)
-    run = string.concat(bldr._env_export_prefix(_builder), run)
+    // 2. run mod:main([]).
     println("${mod_dir}: running ${rmod}:main (lfe)")
     rc = bldr._sh(run)
     if rc != 0 {
@@ -197,7 +206,7 @@ builder test(): int {
     bldr._record_test_result(ctx, 1, 0)
     println("${mod_dir}: tests PASSED")
     _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_test_record(ctx, "lfe.test", ukey, uok)
 }
 
 // lfe_rebar_config_content(opts) — PURE generator of a consumer rebar.config

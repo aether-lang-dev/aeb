@@ -315,7 +315,6 @@ builder test(): int {
     mod_dir = bldr._get(ctx, "module_dir")
 
     bldr._mkdirs(target_dir)
-    println("${mod_dir}: running tests (moon test)")
 
     moon = _moon_of(_builder)
     pkg_part = ""
@@ -329,6 +328,11 @@ builder test(): int {
     }
 
     cmd = test_cmd(moon, source_dir, pkg_part, _target_flag(_target_of(_builder)))
+    // Up to date (declared inputs(...)): moon builds what it tests from the
+    // declared sources, so the command and inputs are the key.
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "moonbit.test", cmd, null)
+    if ufresh == 1 { return 0 }
+    println("${mod_dir}: running tests (moon test)")
     out_path = path.join(target_dir, "test_output.log")
     // Real exit code, not tee's — see bldr._sh_tee. A bare `cmd | tee log`
     // reports tee's 0 and turns a failing suite green.
@@ -344,7 +348,7 @@ builder test(): int {
     }
     println("${mod_dir}: tests PASSED")
     _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_test_record(ctx, "moonbit.test", ukey, uok)
 }
 
 // _parse_moon_test_counts(output) — extract (passed, failed) from

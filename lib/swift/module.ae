@@ -269,6 +269,11 @@ builder test(): int {
 
     swift = _swift_of(_builder)
     cmd = test_cmd(swift, source_dir, _config_flag(_release_of(_builder)))
+    // Up to date (declared inputs(...)): plus Package.swift and Package.resolved.
+    uextra = bldr._utt_list(path.join(source_dir, "Package.swift"), "\n")
+    _ua = bldr._utt_add(uextra, path.join(source_dir, "Package.resolved"))
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "swift.test", cmd, uextra)
+    if ufresh == 1 { return 0 }
     out_path = path.join(target_dir, "test_output.log")
     // Real exit code, not tee's — see bldr._sh_tee. A bare `cmd | tee log`
     // reports tee's 0 and turns a failing suite green.
@@ -284,7 +289,7 @@ builder test(): int {
     }
     println("${mod_dir}: tests PASSED")
     _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_test_record(ctx, "swift.test", ukey, uok)
 }
 
 // _parse_xctest_counts(output) — extract (passed, failed) from XCTest's

@@ -129,6 +129,29 @@ builder test(): int {
         return 0
     }
 
+    // Up to date (declared inputs(...)): the test files and the sources
+    // compiled in with them are inputs too; dmd and flags are in the command.
+    ucmd = "${dmd}${flags}${sources}"
+    uextra = list.new()
+    ui = 0
+    while ui < nf {
+        uf, _ = list.get_string(files, ui)
+        ucmd = string.concat(ucmd, " -run ${uf}")
+        _ua = bldr._utt_add(uextra, path.join(source_dir, uf))
+        ui = ui + 1
+    }
+    if map.has(_builder, "d_sources") == 1 {
+        usl, _ = map.get(_builder, "d_sources")
+        us = 0
+        while us < list.size(usl) {
+            usrc, _ = list.get_string(usl, us)
+            _ub = bldr._utt_add(uextra, path.join(source_dir, usrc))
+            us = us + 1
+        }
+    }
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "d.test", string.concat(envp, ucmd), uextra)
+    if ufresh == 1 { return 0 }
+
     total_pass = 0
     total_fail = 0
     first_rc = 0
@@ -160,7 +183,7 @@ builder test(): int {
     }
     println("${mod_dir}: tests PASSED (${total_pass} file(s))")
     _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_test_record(ctx, "d.test", ukey, uok)
 }
 
 // --- consumer_example() DSL + builder ---------------------------------------

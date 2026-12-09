@@ -272,12 +272,19 @@ builder conformance(): int {
         if map.has(_builder, "lua_conformance") == 1 { conf, _ = map.get_string(_builder, "lua_conformance") }
     }
 
-    println("${mod_dir}: running ${conf} (lua)")
     // ./?.so finds the extension; ./src/?.lua finds the pure-lua module. The
     // command is assembled by the pure helper _lua_conf_cmd (testable, and free of
     // the run_cmd() name collision that produced a function-pointer command).
     env_prefix = bldr._env_export_prefix(_builder)
     full_cmd = _lua_conf_cmd(source_dir, interp, conf, env_prefix)
+    // Up to date (declared inputs(...)): also the conformance script, the
+    // extension it loads (./*.so) and the bundled host, if used.
+    uextra = bldr._utt_list(path.join(source_dir, conf), "\n")
+    _ue = list.add(uextra, "*.so")
+    _uh = bldr._utt_add(uextra, path.join(source_dir, "lua54"))
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "lua.conformance", full_cmd, uextra)
+    if ufresh == 1 { return 0 }
+    println("${mod_dir}: running ${conf} (lua)")
     rc = bldr._sh(full_cmd)
     if rc != 0 {
         bldr._record_test_result_exitcode(ctx, 0, 1)
@@ -287,7 +294,7 @@ builder conformance(): int {
     }
     bldr._record_test_result_exitcode(ctx, 1, 0)
     println("${mod_dir}: conformance PASSED")
-    return 0
+    return bldr._uptodate_test_record(ctx, "lua.conformance", ukey, uok)
 }
 
 // lua.test(b) — `busted` by default. Reports pass/fail telemetry.

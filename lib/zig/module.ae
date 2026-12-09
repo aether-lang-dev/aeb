@@ -162,6 +162,11 @@ builder test(): int {
 
     zig = _zig_of(_builder)
     cmd = string.concat(bldr._env_export_prefix(_builder), test_cmd(zig, source_dir, _optimize_flag(_optimize_of(_builder))))
+    // Up to date (declared inputs(...)): plus build.zig and build.zig.zon.
+    uextra = bldr._utt_list(path.join(source_dir, "build.zig"), "\n")
+    _ua = bldr._utt_add(uextra, path.join(source_dir, "build.zig.zon"))
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "zig.test", cmd, uextra)
+    if ufresh == 1 { return 0 }
     out_path = path.join(target_dir, "test_output.log")
     // Real exit code, not tee's — see bldr._sh_tee. A bare `cmd | tee log`
     // reports tee's 0 and turns a failing suite green.
@@ -177,7 +182,7 @@ builder test(): int {
     }
     println("${mod_dir}: tests PASSED")
     _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_test_record(ctx, "zig.test", ukey, uok)
 }
 
 // _parse_zig_test_counts(output, exit_code) — extract (passed, failed)

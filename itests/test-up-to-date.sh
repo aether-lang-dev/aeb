@@ -16,6 +16,9 @@
 #   7. Runs, then skips; a data edit reruns; a test-source edit (a new
 #      binary) reruns.
 #   8. AEB_NO_UPTODATE=1 runs them all.
+#   java.java_main (inputs("Main.java") only; skipped without javac):
+#   9. Runs, then skips; editing Data.java, which is not declared, reruns it
+#      anyway: the recompiled class is on the classpath the key covers.
 #
 # Usage: ./itests/test-up-to-date.sh
 # Exit: 0 if every assertion passed; 1 otherwise.
@@ -168,6 +171,35 @@ e=$(ran ae)
 run sh/.tests.ae
 unset AEB_NO_UPTODATE
 if [ "$j" = 1 ] && [ "$e" = 1 ] && [ "$(ran a)" = 1 ]; then pass "8. AEB_NO_UPTODATE=1 runs them all"; else fail "8. js=$j ae=$e a=$(ran a)"; show; fi
+
+echo "java.java_main"
+if command -v javac >/dev/null 2>&1; then
+    mkdir -p "$W/jv"
+    printf 'public class Main { public static void main(String[] a) throws Exception { java.nio.file.Files.write(java.nio.file.Paths.get("%s"), ("jv" + Data.V + "\\n").getBytes(), java.nio.file.StandardOpenOption.APPEND); } }\n' "$RUNS" > "$W/jv/Main.java"
+    echo 'public class Data { static int V = 1; }' > "$W/jv/Data.java"
+    cat > "$W/jv/.tests.ae" <<'AE'
+import java
+import bldr (inputs)
+aeb(cap) {
+    bldr.build() {
+        java.javac_test() { }
+        java.java_main("Main") { inputs("Main.java") }
+    }
+}
+AE
+    run jv/.tests.ae
+    a=$(ran jv1)
+    run jv/.tests.ae
+    b=$(ran jv1)
+    u=no; said "java.java_main-Main up to date" && u=yes
+    sed -i.bak 's/V = 1/V = 2/' "$W/jv/Data.java"
+    run jv/.tests.ae
+    if [ "$a" = 1 ] && [ "$b" = 0 ] && [ "$u" = yes ] && [ "$(ran jv2)" = 1 ]; then
+        pass "9. up to date; a classpath change reruns"
+    else fail "9. first=$a second=$b ($u) after=$(ran jv2) rc=$(rc)"; show; fi
+else
+    echo "  SKIP: 9. no javac"
+fi
 
 echo
 if [ "$FAILURES" -eq 0 ]; then echo "test-up-to-date: all passed"; exit 0; fi

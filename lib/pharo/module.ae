@@ -122,25 +122,32 @@ builder sunit(): int {
     // Throwaway work dir (removed on the shell line's own trap). Copy image +
     // its .changes / .sources companions so the VM boots cleanly.
     work = path.join(target_dir, "pharo-work")
+    // Metacello load script reading Tonel straight from the working tree.
+    tonel_path = path.join(source_dir, tonel)
+    load_st = path.join(work, "load.st")
+    st_body = "[ Metacello new baseline: '${baseline_v}'; repository: 'tonel://${tonel_path}'; load. ] on: Error do: [ :e | Transcript show: 'pharo: load failed: ', e messageText; cr. Smalltalk exitFailure ]. Smalltalk snapshot: true andQuit: true.\n"
+    // Env (e.g. HTMLSANITIZER_LIB for the uFFI engine .so) rides env(...).
+    envp = bldr._env_export_prefix(_builder)
+    // Run from $work so Pharo's PharoDebug.log / *.fuel litter lands there.
+    load_cmd = "${envp}cd '${work}' && '${vm}' --headless '${work}/Work.image' st --quit '${load_st}'"
+    test_cmd = "${envp}cd '${work}' && '${vm}' --headless '${work}/Work.image' test --junit-xml-output '${suite_v}'"
+
+    // Up to date (declared inputs(...)): also the base image and the Tonel
+    // sources it loads; the image copy and load are skipped too.
+    uextra = bldr._utt_list(img, "\n")
+    _ut = bldr._utt_add(uextra, tonel_path)
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "pharo.sunit", "${st_body}\n${load_cmd}\n${test_cmd}", uextra)
+    if ufresh == 1 { return 0 }
+
     bldr._reset_dir(work)
     bldr._sh("cp '${img}' '${work}/Work.image'")
     imgbase = string.substring(img, 0, string.length(img) - 6)
     bldr._sh("[ -f '${imgbase}.changes' ] && cp '${imgbase}.changes' '${work}/Work.changes' || true")
     imgdir = path.dirname(img)
     bldr._sh("for s in '${imgbase}.sources' '${imgdir}'/*.sources; do [ -f \"$s\" ] && cp \"$s\" '${work}/' 2>/dev/null || true; done")
-
-    // Metacello load script reading Tonel straight from the working tree.
-    tonel_path = path.join(source_dir, tonel)
-    load_st = path.join(work, "load.st")
-    st_body = "[ Metacello new baseline: '${baseline_v}'; repository: 'tonel://${tonel_path}'; load. ] on: Error do: [ :e | Transcript show: 'pharo: load failed: ', e messageText; cr. Smalltalk exitFailure ]. Smalltalk snapshot: true andQuit: true.\n"
     _w = io.write_file(load_st, st_body)
 
-    // Env (e.g. HTMLSANITIZER_LIB for the uFFI engine .so) rides env(...).
-    envp = bldr._env_export_prefix(_builder)
-
     println("${mod_dir}: loading ${baseline_v} into a throwaway Pharo image")
-    // Run from $work so Pharo's PharoDebug.log / *.fuel litter lands there.
-    load_cmd = "${envp}cd '${work}' && '${vm}' --headless '${work}/Work.image' st --quit '${load_st}'"
     if bldr._sh(load_cmd) != 0 {
         println("${mod_dir}: package load failed")
         bldr.fail(ctx, "pharo package load failed")
@@ -148,7 +155,6 @@ builder sunit(): int {
     }
 
     println("${mod_dir}: running SUnit (${suite_v})")
-    test_cmd = "${envp}cd '${work}' && '${vm}' --headless '${work}/Work.image' test --junit-xml-output '${suite_v}'"
     rc = bldr._sh(test_cmd)
     if rc != 0 {
         bldr._record_test_result_exitcode(ctx, 0, 1)
@@ -158,7 +164,7 @@ builder sunit(): int {
     }
     bldr._record_test_result_exitcode(ctx, 1, 0)
     println("${mod_dir}: SUnit PASSED")
-    return 0
+    return bldr._uptodate_test_record(ctx, "pharo.sunit", ukey, uok)
 }
 
 // pharo.test(b) — project `./run-tests.sh` by default. Reports pass/fail.

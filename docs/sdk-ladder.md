@@ -218,7 +218,7 @@ Grammar: c.compile, c.program, c.tests, c.aether_objects, c.generated_header (pl
 |---|---|---|---|---|---|
 | c | compile | aeb | lib/c/module.ae:516 | `${compiler}` | c.compile |
 | c | compile | aeb | lib/c/module.ae:970 | `${compiler}` | c.program |
-| c | test | aeb | lib/c/module.ae:1176 | `bldr._sh(cmd)` | c.tests |
+| c | test | aeb | lib/c/module.ae:1194 | `bldr._sh(cmd)` | c.tests |
 | c | package | aeb | lib/c/module.ae:1053 | `${compiler}` | c.program |
 | c | incremental | module-only | lib/c/module.ae:516 | `_uptodate_key` | c.compile |
 
@@ -243,7 +243,7 @@ Grammar: cpp.program, cpp.tests (plus DSL source/include/cxxflag/cxx/std/output)
 |---|---|---|---|---|---|
 | cpp | compile | aeb | lib/cpp/module.ae:138 | `'${cxx}'` | cpp.program |
 | cpp | compile | aeb | lib/cpp/module.ae:186 | `"c++"` | cpp.program |
-| cpp | test | aeb | lib/cpp/module.ae:363 | `_sh_tee` | cpp.tests |
+| cpp | test | aeb | lib/cpp/module.ae:369 | `_sh_tee` | cpp.tests |
 | cpp | package | aeb | lib/cpp/module.ae:138 | `-o '${out}'` | cpp.program |
 
 ### crystal
@@ -262,7 +262,7 @@ Grammar: d.test, d.consumer_example (no standalone build/package builder)
 |---|---|---|---|---|---|
 | d | compile | aeb | lib/d/module.ae:102 | `-run` | d.test |
 | d | test | aeb | lib/d/module.ae:67 | `"dmd"` | d.test |
-| d | test | aeb | lib/d/module.ae:139 | `run_test_cmd` | d.test |
+| d | test | aeb | lib/d/module.ae:162 | `run_test_cmd` | d.test |
 
 ### dart
 
@@ -273,7 +273,7 @@ Grammar: dart.pub_get, dart.analyze, dart.test, dart.test_existing, dart.compile
 | dart | compile | aeb | lib/dart/module.ae:375 | `compile ${fmt}` | dart.compile |
 | dart | package | aeb | lib/dart/module.ae:375 | `compile ${fmt}` | dart.compile (exe/snapshot output) |
 | dart | test | aeb | lib/dart/module.ae:333 | `test${args_part}` | dart.test |
-| dart | test | aeb | lib/dart/module.ae:989 | `"dart test"` | dart.test_existing |
+| dart | test | aeb | lib/dart/module.ae:994 | `"dart test"` | dart.test_existing |
 | dart | resolve | delegated | lib/dart/module.ae:302 | `pub get` | dart.pub_get |
 
 ### dotnet
@@ -285,7 +285,7 @@ Grammar: dotnet.build_project, dotnet.build_project_existing, dotnet.test, dotne
 | dotnet | compile | delegated | lib/dotnet/module.ae:165 | `dotnet build` | dotnet.build_project |
 | dotnet | compile | delegated | lib/dotnet/module.ae:165 | `dotnet build` | dotnet.build_project_existing |
 | dotnet | test | delegated | lib/dotnet/module.ae:191 | `dotnet test` | dotnet.test |
-| dotnet | test | delegated | lib/dotnet/module.ae:1268 | `dotnet test` | dotnet.test_existing |
+| dotnet | test | delegated | lib/dotnet/module.ae:1267 | `dotnet test` | dotnet.test_existing |
 | dotnet | resolve | delegated | lib/dotnet/module.ae:165 | `dotnet build` | dotnet.build_project (implicit restore; nuget_registry only declares) |
 | dotnet | package | delegated | lib/dotnet/module.ae:200 | `dotnet pack` | dotnet.pack |
 | dotnet | incremental | delegated | lib/dotnet/module.ae:165 | `dotnet build` | dotnet.build_project |
@@ -324,7 +324,7 @@ Grammar: gleam.deps, gleam.check, gleam.test, gleam.test_existing, gleam.build, 
 |---|---|---|---|---|---|
 | gleam | compile | delegated | lib/gleam/module.ae:307 | `build${target_flag}` | gleam.build |
 | gleam | test | delegated | lib/gleam/module.ae:301 | `test${target_flag}` | gleam.test |
-| gleam | test | delegated | lib/gleam/module.ae:847 | `"gleam test"` | gleam.test_existing |
+| gleam | test | delegated | lib/gleam/module.ae:853 | `"gleam test"` | gleam.test_existing |
 | gleam | resolve | delegated | lib/gleam/module.ae:289 | `deps download` | gleam.deps |
 | gleam | incremental | delegated | lib/gleam/module.ae:307 | `build${target_flag}` | gleam.build |
 
@@ -349,8 +349,8 @@ Grammar: groovy.groovyc, groovy.groovyc_test; setters source_layout, target_byte
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | groovy | compile | aeb | lib/groovy/module.ae:122 | `groovyc_bin` | groovy.groovyc |
-| groovy | compile | aeb | lib/groovy/module.ae:672 | `groovyc_cmd(` | groovy.groovyc_test |
-| groovy | test | aeb | lib/groovy/module.ae:784 | `run_cmd` | groovy.groovyc_test |
+| groovy | compile | aeb | lib/groovy/module.ae:679 | `groovyc_cmd(` | groovy.groovyc_test |
+| groovy | test | aeb | lib/groovy/module.ae:790 | `run_cmd` | groovy.groovyc_test |
 | groovy | test | aeb | lib/groovy/module.ae:615 | `groovy.ui.GroovyMain` | groovy.groovyc_test |
 | groovy | resolve | aeb | lib/groovy/module.ae:299 | `maven.classpath(ctx)` | groovy.groovyc |
 | groovy | incremental | module-only | lib/groovy/module.ae:322 | `cache.available()` | groovy.groovyc |
@@ -386,19 +386,19 @@ Grammar: java.javac, java.javac_test, java.junit, java.junit5, java.java_main, j
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | java | compile | aeb | lib/java/module.ae:280 | `javac_bin = "javac"` | java.javac |
-| java | compile | aeb | lib/java/module.ae:1345 | `javac_cmd(` | java.javac_test |
+| java | compile | aeb | lib/java/module.ae:1348 | `javac_cmd(` | java.javac_test |
 | java | compile | delegated | lib/java/module.ae:601 | `"compile"` | java.mvn_project |
 | java | test | aeb | lib/java/module.ae:431 | `org.junit.runner.JUnitCore` | java.junit |
-| java | test | aeb | lib/java/module.ae:1642 | `org.junit.platform.console.ConsoleLauncher` | java.junit5 |
-| java | test | aeb | lib/java/module.ae:1784 | `-ea` | java.java_main |
-| java | test | delegated | lib/java/module.ae:614 | `"test"` | java.mvn_project |
-| java | resolve | aeb | lib/java/module.ae:1287 | `maven.classpath(ctx)` | java.javac |
+| java | test | aeb | lib/java/module.ae:1650 | `org.junit.platform.console.ConsoleLauncher` | java.junit5 |
+| java | test | aeb | lib/java/module.ae:1796 | `-ea` | java.java_main |
+| java | test | delegated | lib/java/module.ae:613 | `"test"` | java.mvn_project |
+| java | resolve | aeb | lib/java/module.ae:1290 | `maven.classpath(ctx)` | java.javac |
 | java | resolve | aeb | lib/maven/module.ae:649 | `cache.hash_file` | java.jar_pinned (maven._resolve_pinned_jar) |
-| java | package | aeb | lib/java/module.ae:1253 | `jar --create` | java.package_jar |
-| java | package | aeb | lib/java/module.ae:2093 | `jar cfM` | java.shade |
-| java | package | aeb | lib/java/module.ae:2093 | `jar cfM` | java.thin_jar |
-| java | incremental | module-only | lib/java/module.ae:1351 | `cache.available()` | java.javac |
-| java | cache | yes | lib/java/module.ae:1358 | `cache.get(` | java.javac |
+| java | package | aeb | lib/java/module.ae:1256 | `jar --create` | java.package_jar |
+| java | package | aeb | lib/java/module.ae:2110 | `jar cfM` | java.shade |
+| java | package | aeb | lib/java/module.ae:2110 | `jar cfM` | java.thin_jar |
+| java | incremental | module-only | lib/java/module.ae:1354 | `cache.available()` | java.javac |
+| java | cache | yes | lib/java/module.ae:1361 | `cache.get(` | java.javac |
 
 ### javascript
 
@@ -410,7 +410,7 @@ Grammar: javascript.build, javascript.test, javascript.pack, javascript.consumer
 | javascript | test | delegated | lib/javascript/module.ae:173 | `npm test` | javascript.test |
 | javascript | test | delegated | lib/javascript/module.ae:137 | `npx jest` | javascript.test (jest_on) |
 | javascript | resolve | delegated | lib/javascript/module.ae:129 | `npm install` | javascript.test/pack npm_install |
-| javascript | package | delegated | lib/javascript/module.ae:253 | `npm pack` | javascript.pack |
+| javascript | package | delegated | lib/javascript/module.ae:262 | `npm pack` | javascript.pack |
 
 ### jest
 
@@ -437,7 +437,7 @@ Grammar: kotlin.kotlinc, kotlin.kotlinc_test, kotlin.kotlin_test; setters jvm_ta
 |---|---|---|---|---|---|
 | kotlin | compile | aeb | lib/kotlin/module.ae:88 | `kotlinc_bin` | kotlin.kotlinc |
 | kotlin | compile | aeb | lib/kotlin/module.ae:528 | `kotlinc_cmd(` | kotlin.kotlinc_test |
-| kotlin | test | aeb | lib/kotlin/module.ae:657 | `-ea` | kotlin.kotlin_test |
+| kotlin | test | aeb | lib/kotlin/module.ae:660 | `-ea` | kotlin.kotlin_test |
 | kotlin | resolve | aeb | lib/kotlin/module.ae:319 | `maven.classpath(ctx)` | kotlin.kotlinc |
 | kotlin | incremental | module-only | lib/kotlin/module.ae:357 | `cache.available()` | kotlin.kotlinc |
 | kotlin | cache | yes | lib/kotlin/module.ae:402 | `cache.put(` | kotlin.kotlinc |
@@ -448,7 +448,7 @@ Grammar: lfe.test (setters src, test_src, pa, run_main), lfe.generate_manifest
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| lfe | compile | aeb | lib/lfe/module.ae:163 | `lfec -o` | lfe.test |
+| lfe | compile | aeb | lib/lfe/module.ae:185 | `lfec -o` | lfe.test |
 | lfe | test | aeb | lib/lfe/module.ae:122 | `lfe -noshell` | lfe.test |
 
 ### lua
@@ -458,7 +458,7 @@ Grammar: lua.c_extension, lua.conformance, lua.test, lua.consumer_example
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | lua | compile | aeb | lib/lua/module.ae:162 | `${cc} ${ccflags}` | lua.c_extension |
-| lua | test | aeb | lib/lua/module.ae:299 | `"busted"` | lua.test |
+| lua | test | aeb | lib/lua/module.ae:306 | `"busted"` | lua.test |
 | lua | test | aeb | lib/lua/module.ae:228 | `${interp} '${conf}'` | lua.conformance |
 
 ### maven
@@ -506,9 +506,9 @@ Grammar: pharo.sunit, pharo.test
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| pharo | test | aeb | lib/pharo/module.ae:151 | `test --junit-xml-output` | pharo.sunit |
-| pharo | test | delegated | lib/pharo/module.ae:170 | `"./run-tests.sh"` | pharo.test |
-| pharo | resolve | delegated | lib/pharo/module.ae:135 | `Metacello new baseline` | pharo.sunit |
+| pharo | test | aeb | lib/pharo/module.ae:133 | `test --junit-xml-output` | pharo.sunit |
+| pharo | test | delegated | lib/pharo/module.ae:176 | `"./run-tests.sh"` | pharo.test |
+| pharo | resolve | delegated | lib/pharo/module.ae:128 | `Metacello new baseline` | pharo.sunit |
 
 ### php
 
@@ -536,10 +536,10 @@ Grammar: python.install, python.wheel_registry, python.wheel_vendored, python.py
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
 | python | test | aeb | lib/python/module.ae:202 | `-m pytest` | python.pytest |
-| python | test | delegated | lib/python/module.ae:1238 | `python3 -m pytest -q` | python.test |
+| python | test | delegated | lib/python/module.ae:1242 | `python3 -m pytest -q` | python.test |
 | python | resolve | delegated | lib/python/module.ae:222 | `install -q` | python.install |
 | python | package | delegated | lib/python/module.ae:217 | `-m build` | python.package |
-| python | package | delegated | lib/python/module.ae:930 | `build_package_cmd` | python.package_existing |
+| python | package | delegated | lib/python/module.ae:934 | `build_package_cmd` | python.package_existing |
 
 ### ruby
 
@@ -560,26 +560,26 @@ Grammar: rust.rustc, rust.rustc_test, rust.cargo_project, rust.cargo_project_exi
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| rust | compile | aeb | lib/rust/module.ae:2006 | `rustc_cmd(` | rust.rustc |
-| rust | test | aeb | lib/rust/module.ae:2006 | `rustc_cmd(` | rust.rustc_test |
-| rust | resolve | aeb | lib/rust/module.ae:1958 | `rust_dep_dirs_including_transitive` | rust.rustc |
-| rust | incremental | module-only | lib/rust/module.ae:2063 | `_rustc_key(` | rust.rustc |
-| rust | resolve | lockfile | lib/rust/module.ae:2533 | `_crate_source(` | rust.rustc (crates_io, from `aeb cargo add`) |
-| rust | compile | aeb | lib/rust/module.ae:2381 | `build_script_cmd(` | rust.rustc (build_script) |
-| rust | compile | delegated | lib/rust/module.ae:1370 | `cargo build` | rust.cargo_project |
-| rust | compile | delegated | lib/rust/module.ae:1227 | `cargo_build_cmd` | rust.cargo_project_existing |
-| rust | compile | delegated | lib/rust/module.ae:1701 | `cargo build -p` | rust.build_crate |
+| rust | compile | aeb | lib/rust/module.ae:2023 | `rustc_cmd(` | rust.rustc |
+| rust | test | aeb | lib/rust/module.ae:2023 | `rustc_cmd(` | rust.rustc_test |
+| rust | resolve | aeb | lib/rust/module.ae:1975 | `rust_dep_dirs_including_transitive` | rust.rustc |
+| rust | incremental | module-only | lib/rust/module.ae:2080 | `_rustc_key(` | rust.rustc |
+| rust | resolve | lockfile | lib/rust/module.ae:2550 | `_crate_source(` | rust.rustc (crates_io, from `aeb cargo add`) |
+| rust | compile | aeb | lib/rust/module.ae:2398 | `build_script_cmd(` | rust.rustc (build_script) |
+| rust | compile | delegated | lib/rust/module.ae:1383 | `cargo build` | rust.cargo_project |
+| rust | compile | delegated | lib/rust/module.ae:1238 | `cargo_build_cmd` | rust.cargo_project_existing |
+| rust | compile | delegated | lib/rust/module.ae:1718 | `cargo build -p` | rust.build_crate |
 | rust | compile | delegated | lib/rust/module.ae:930 | `cargo check --workspace` | rust.check_workspace |
-| rust | compile | delegated | lib/rust/module.ae:1574 | `cargo check -p` | rust.check |
-| rust | test | delegated | lib/rust/module.ae:1294 | `cargo test` | rust.cargo_test_existing |
+| rust | compile | delegated | lib/rust/module.ae:1587 | `cargo check -p` | rust.check |
+| rust | test | delegated | lib/rust/module.ae:1305 | `cargo test` | rust.cargo_test_existing |
 | rust | test | delegated | lib/rust/module.ae:952 | `cargo test --workspace` | rust.test_workspace |
-| rust | test | delegated | lib/rust/module.ae:1648 | `cargo test -p` | rust.test |
-| rust | resolve | delegated | lib/rust/module.ae:1019 | `rust_registry_deps_including_transitive` | rust.crate_registry |
-| rust | resolve | delegated | lib/rust/module.ae:1459 | `crates-io` | rust.cargo_project_existing |
-| rust | package | delegated | lib/rust/module.ae:1370 | `cargo build` | rust.cargo_project |
+| rust | test | delegated | lib/rust/module.ae:1661 | `cargo test -p` | rust.test |
+| rust | resolve | delegated | lib/rust/module.ae:1030 | `rust_registry_deps_including_transitive` | rust.crate_registry |
+| rust | resolve | delegated | lib/rust/module.ae:1472 | `crates-io` | rust.cargo_project_existing |
+| rust | package | delegated | lib/rust/module.ae:1383 | `cargo build` | rust.cargo_project |
 | rust | incremental | delegated | lib/rust/module.ae:845 | `cargo has its own` | rust.cargo_project |
-| rust | cache | yes | lib/rust/module.ae:1147 | `cache.available` | rust.cargo_project |
-| rust | cache | yes | lib/rust/module.ae:1533 | `cache.available` | rust.cargo_build |
+| rust | cache | yes | lib/rust/module.ae:1158 | `cache.available` | rust.cargo_project |
+| rust | cache | yes | lib/rust/module.ae:1546 | `cache.available` | rust.cargo_build |
 
 ### scala
 
@@ -590,7 +590,7 @@ Grammar: scala.scalac, scala.scalac_test, scala.munit, scala.assembly; setters s
 | scala | compile | aeb | lib/scala/module.ae:93 | `dotty.tools.dotc.Main` | scala.scalac |
 | scala | compile | aeb | lib/scala/module.ae:479 | `scalac_cmd(` | scala.scalac_test |
 | scala | test | aeb | lib/scala/module.ae:96 | `munit_cmd` | scala.munit |
-| scala | test | aeb | lib/scala/module.ae:582 | `bldr._sh(run_cmd)` | scala.scalac_test |
+| scala | test | aeb | lib/scala/module.ae:586 | `bldr._sh(run_cmd)` | scala.scalac_test |
 | scala | resolve | aeb | lib/scala/module.ae:141 | `java -jar ${resolver_jar}` | scala.scalac |
 | scala | package | aeb | lib/scala/module.ae:112 | `jar cfM` | scala.assembly |
 | scala | incremental | module-only | lib/scala/module.ae:304 | `cache.available()` | scala.scalac |
@@ -617,7 +617,7 @@ Grammar: ts.tsc, ts.tsc_files, ts.mocha, ts.generate_manifest, ts.npm_vendored, 
 | ts | compile | aeb | lib/ts/module.ae:84 | `-p '${tsconfig_path}'` | ts.tsc |
 | ts | compile | aeb | lib/ts/module.ae:103 | `tsc` | ts.tsc_files |
 | ts | test | aeb | lib/ts/module.ae:153 | `node ${mocha_bin}` | ts.mocha |
-| ts | resolve | delegated | lib/ts/module.ae:686 | `pnpm.resolve` | ts.tsc |
+| ts | resolve | delegated | lib/ts/module.ae:696 | `pnpm.resolve` | ts.tsc |
 | ts | cache | yes | lib/ts/module.ae:314 | `cache.available` | ts.tsc, ts.tsc_files |
 | ts | cache | yes | lib/ts/module.ae:333 | `cache.put` | ts.tsc |
 
@@ -638,7 +638,7 @@ Grammar: zig.build_pkg, zig.test, zig.test_existing, zig.consumer_example
 |---|---|---|---|---|---|
 | zig | compile | delegated | lib/zig/module.ae:52 | `build${opt_flag}` | zig.build_pkg |
 | zig | test | delegated | lib/zig/module.ae:57 | `build test` | zig.test |
-| zig | test | delegated | lib/zig/module.ae:285 | `"zig build test"` | zig.test_existing |
+| zig | test | delegated | lib/zig/module.ae:290 | `"zig build test"` | zig.test_existing |
 | zig | resolve | delegated | lib/zig/module.ae:9 | `bldr.zig.zon` | zig.build_pkg |
 | zig | package | delegated | lib/zig/module.ae:118 | `zig-out/bin` | zig.build_pkg |
 | zig | incremental | delegated | lib/zig/module.ae:52 | `build${opt_flag}` | zig.build_pkg |

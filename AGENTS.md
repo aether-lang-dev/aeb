@@ -513,9 +513,17 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   (`_uptodate_test_check`/`_uptodate_test_record`): the stamp holds the key
   and the counts the passing run added, a skip records them again so the row
   still reads `2/2 PASS`, and only a run with no failure stamps. Wired into
-  `_run_project`'s tests, `bash.test` (scripts are inputs too) and
-  `aether.program_test` (its binary is); the other test builders (junit5,
-  cargo test, pytest, ...) are not. `itests/test-up-to-date.sh`.
+  every SDK's test runners (2026-12-09); each passes what it runs as
+  `extra` (`bldr._utt_list`/`_utt_add_split`: a dir becomes `dir/**`, a
+  missing path is dropped): the test binary, the run classpath, `--extern`
+  rlibs, Cargo.lock/go.sum/manifest.toml, a driver_test's binaries under
+  test and its fixture commands. That is what makes a dep rebuilt in
+  another node rerun the tests. Known holes: a shared venv's installed
+  packages (pytest), dotnet's transitive project refs (direct only),
+  ts.mocha's `<root>/target` on NODE_PATH (not hashed), go `pkg()` (runs
+  from the repo root; inputs must cover it). Not wired: `moonbit.check`
+  (records no counts, so a replay would invent a row) and failure-only
+  record sites. `itests/test-up-to-date.sh`.
   `tests/test_uptodate_key.ae` edits each of 40 inputs and deletes an output
   file, checking the key moves: the itests used two or three inputs and
   stayed green through the 2026-12-09 sort bug. A `*`/`**` input skips

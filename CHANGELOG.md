@@ -11,8 +11,14 @@
   the same counts, so the row reads `2/2 PASS [up-to-date]`. A failing run
   is never remembered; `AEB_NO_UPTODATE=1` runs everything. In `bash.test`,
   `aether.program_test` and the project test builders (`maven.test`,
-  `nim.test`, `elixir.test`, `javascript.test` with a step, ...). Not yet in
-  junit5, cargo, pytest and the other runners with their own builders.
+  `nim.test`, `elixir.test`, `javascript.test` with a step, ...), and every
+  other SDK's test runners: java (junit, junit5, java_main, mvn_project),
+  kotlin, scala, groovy, clojure, rust (cargo and rustc), go, python
+  (pytest), ruby, dotnet, c, cpp, d, dart, gleam, erlang, crystal, swift,
+  zig, ts (mocha), jest, julia, lfe, lua, nim, php, pharo, haskell and
+  `aether.driver_test`. Each adds what it runs to the key (the test binary,
+  the classpath, `--extern` rlibs, `Cargo.lock`, `go.sum`, ...), so a
+  dependency rebuilt in another node reruns the tests undeclared.
   `itests/test-up-to-date.sh`.
 - **`maven.plugin` skips when up to date** given `inputs(...)` and
   `outputs(...)`; the generated pom, with every `config(...)` value, is in
@@ -24,6 +30,12 @@
   gains a 30-input case.
 
 ### Fixed
+
+- **kotlinc_test's compile cache key now holds the test sources.** It read
+  `string.split`'s array with `list.size`, so the source list it hashed was
+  always empty and an edited test source was served the old test classes
+  from the cache (since the cache was wired, 2026-06). Found wiring the
+  test skip. `itests/jvm-cache-stale-classes.sh`.
 
 - **An up-to-date step is no longer skipped after an input it names changed.**
   The key's input list went through a sort (`bldr._sort_unique_lines`) that

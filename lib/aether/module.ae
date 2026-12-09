@@ -4074,6 +4074,10 @@ builder driver_test(): int {
         }
     }
     but_exports = list.new()
+    // What the driver runs, for the up-to-date key: the driver binary and
+    // every binary under test.
+    uextra = list.new()
+    _ub = list.add(uextra, bin_path)
     if buts != null {
         bn = list.size(buts)
         i = 0
@@ -4110,6 +4114,7 @@ builder driver_test(): int {
             export_line = string.concat(export_line, resolved)
             export_line = string.concat(export_line, "\"")
             list.add(but_exports, export_line)
+            _ubu = bldr._utt_add(uextra, resolved)
             i = i + 1
         }
     }
@@ -4187,6 +4192,27 @@ builder driver_test(): int {
     // Spawn the driver. run_pipe_drain_and_wait is retained as the spawn/wait
     // mechanism (it works on every platform); its pipe payload is no longer a
     // report source — see the transport note above. rc/run_err are what we use.
+    // Up to date (declared inputs(...)): the driver, the binaries under test,
+    // the native libs they load, and the whole chain (exports, fixture seeds
+    // and servers, the driver command, teardown).
+    _ul = bldr._utt_add_split(uextra, ld_path, ":")
+    ucmd = exec_cmd
+    uci = 0
+    while uci < list.size(pre_cmds) {
+        upre, _ = list.get_string(pre_cmds, uci)
+        ucmd = string.concat(ucmd, "\npre ${upre}")
+        uci = uci + 1
+    }
+    uci = 0
+    while uci < list.size(post_cmds) {
+        upost, _ = list.get_string(post_cmds, uci)
+        ucmd = string.concat(ucmd, "\npost ${upost}")
+        uci = uci + 1
+    }
+    uname = "aether.driver_test-${out_name}"
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, uname, ucmd, uextra)
+    if ufresh == 1 { return 0 }
+
     println("${mod_dir}: running Aether driver")
     prog, argv = bldr._exec_chain_argv(pre_cmds, exec_cmd, post_cmds)
     _pipe_ignored, rc, run_err = os.run_pipe_drain_and_wait(prog, argv, null)
@@ -4251,5 +4277,5 @@ builder driver_test(): int {
     } else {
         println("${mod_dir}: driver PASSED")
     }
-    return 0
+    return bldr._uptodate_test_record(ctx, uname, ukey, uok)
 }

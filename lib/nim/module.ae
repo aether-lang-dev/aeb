@@ -258,6 +258,19 @@ builder test(): int {
     env_prefix = bldr._env_export_prefix(_builder)
 
     n = list.size(files)
+    // Up to date (declared inputs(...)): also the test files, and every
+    // command it runs.
+    ucmd = env_prefix
+    uextra = list.new()
+    ui = 0
+    while ui < n {
+        uf, _ = list.get_string(files, ui)
+        ucmd = string.concat(ucmd, "\n${nim_c_run_cmd(uf, flags)}")
+        _ua = list.add(uextra, uf)
+        ui = ui + 1
+    }
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, "nim.test", ucmd, uextra)
+    if ufresh == 1 { return 0 }
     println("${mod_dir}: running tests (nim, ${n} file(s))")
 
     passed = 0
@@ -286,7 +299,7 @@ builder test(): int {
     }
     println("${mod_dir}: tests PASSED (${n}/${n})")
     _e = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_test_record(ctx, "nim.test", ukey, uok)
 }
 
 // --- consumer_example: stage a bundled package + consumer, run from clean ---

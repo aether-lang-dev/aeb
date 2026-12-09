@@ -533,16 +533,20 @@ builder kotlinc_test(): int {
     _paths = string.split(file_list, " ")
     _af = ""
     _ai = 0
-    _an = list.size(_paths)
+    // string.split returns a string array, not a list: read with
+    // string.array_*. (With list.size it read 0 entries, so the argfile was
+    // empty, the cache key held no sources, and an edited test source hit
+    // the old entry.)
+    _an = string.array_size(_paths)
     while _ai < _an {
-        _p, _ = list.get(_paths, _ai)
-        _p = string.trim(_p)
+        _p = string.trim(string.concat(string.array_get(_paths, _ai), ""))
         if string.length(_p) > 0 {
             if string.length(_af) > 0 { _af = string.concat(_af, "\n") }
             _af = string.concat(_af, _p)
         }
         _ai = _ai + 1
     }
+    string.array_free(_paths)
     _ewa = io.write_file(test_argfile, _af)
 
     // Cache check: same shape as the prod path; caches the test-classes/
@@ -653,7 +657,6 @@ builder kotlin_test(test_class: string): int {
     }
     if string.equals(jdk_status, "skip") == 1 { return 0 }
 
-    println("${mod_dir}: running tests")
     run_cmd = "'${run_java_bin}' -ea"
     if _builder != null {
         if map.has(_builder, "jvm_args") == 1 {
@@ -672,6 +675,12 @@ builder kotlin_test(test_class: string): int {
     // so this is byte-identical for callers that don't inject. (Previously env()
     // was silently accepted and ignored on the JVM run builders.)
     run_cmd = string.concat(bldr._env_export_prefix(_builder), run_cmd)
+    // Up to date (declared inputs(...)): the run classpath (test classes,
+    // stdlib, prod classes, deps).
+    uname = "kotlin.kotlin_test-${test_class}"
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, uname, run_cmd, bldr._utt_list(classpath, bldr._path_sep()))
+    if ufresh == 1 { return 0 }
+    println("${mod_dir}: running tests")
     exit_code = bldr._sh(run_cmd)
     if exit_code != 0 {
         bldr._record_test_result(ctx, 0, 1)
@@ -681,5 +690,5 @@ builder kotlin_test(test_class: string): int {
     }
     bldr._record_test_result(ctx, 1, 0)
     println("${mod_dir}: tests PASSED")
-    return 0
+    return bldr._uptodate_test_record(ctx, uname, ukey, uok)
 }

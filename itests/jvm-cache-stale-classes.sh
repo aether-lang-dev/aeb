@@ -87,6 +87,17 @@ aeb(cap) {
 }
 AE
     check kotlin lib classes test-classes -- "kotlinc cache hit" "kotlinc (test) cache hit"
+    # The test compile's key holds its sources: kotlinc_test read
+    # string.split's array as a list, wrote an empty source list, and an
+    # edited test source hit the old entry (2026-06 to 2026-12-09).
+    printf 'package demo
+class HelloTest { fun s(): String = hi()
+  fun added(): Int = 1 }
+' > "$P/lib/src/test/kotlin/demo/HelloTest.kt"
+    if ! run; then fail "kotlin: the build after a test-source edit failed"; tail -20 "$LOG" | sed 's/^/    /'
+    elif seen | grep -q "kotlinc (test) cache hit"; then fail "kotlin: an edited test source hit the old cache entry"
+    elif command -v javap >/dev/null 2>&1 && ! javap -cp "$P/target/build/lib/test-classes" demo.HelloTest 2>/dev/null | grep -q "added"; then fail "kotlin: test-classes/ lacks the edited source's method"
+    else pass "kotlin: an edited test source recompiles"; fi
     ;;
 scala)
     if ! command -v scalac >/dev/null 2>&1; then skip "scala: no scalac"; continue; fi

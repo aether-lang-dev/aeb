@@ -358,6 +358,12 @@ builder tests(): int {
         return bc
     }
 
+    // Up to date (declared inputs(...)): the test binary just built is in
+    // the key, so a change that reaches it reruns the tests.
+    uname = string.concat("cpp.tests-", out_name)
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, uname, "'${test_bin}'", bldr._utt_list(test_bin, "\n"))
+    if ufresh == 1 { return 0 }
+
     println("${mod_dir}: running tests")
     out_path = path.join(target_dir, "test_output.log")
     // Real exit code, not tee's — see bldr._sh_tee. A bare `cmd | tee log`
@@ -373,5 +379,5 @@ builder tests(): int {
     bldr._record_test_result(ctx, 1, 0)
     println("${mod_dir}: tests PASSED")
     _ew = io.write_file(path.join(target_dir, ".timestamp"), "")
-    return 0
+    return bldr._uptodate_test_record(ctx, uname, ukey, uok)
 }
