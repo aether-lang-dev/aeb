@@ -287,7 +287,9 @@ _aeb_ae_report() {
     b="$(command -v "$1" 2>/dev/null || printf '%s' "$1")"
     k="$b|${AETHER_HOME:-}|${AETHER_HOME+set}"
     if [ "$k" != "$_aeb_rep_key" ]; then
-        _aeb_rep_out="$({ "$b" --version 2>/dev/null || true; })"
+        # A Windows ae ends its lines with CRLF; drop the CRs so a version
+        # read off the end of a line ("... (0.974.0)") compares equal.
+        _aeb_rep_out="$({ "$b" --version 2>/dev/null || true; } | tr -d '\r')"
         _aeb_rep_key="$k"
     fi
 }
