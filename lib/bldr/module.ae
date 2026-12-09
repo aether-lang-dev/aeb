@@ -25,6 +25,8 @@ import std.path
 import std.dir
 import std.zip
 import std.strarr
+import std.sort
+import std.mem
 import std.strbuilder
 import std.cryptography
 import mvngraph
@@ -2320,6 +2322,19 @@ _newest_jar(patterns_nl: string, exclude_nl: string) -> string {
     return newest
 }
 
+// _strarr_swap(sa, i, j) — exchange two elements of a strarr, taking and
+// releasing nothing. Not strarr.set(sa, i, strarr.get(sa, j)): set stores
+// the string's bytes, not the string, so the slot no longer holds a counted
+// string, and the next get of it hands back a fresh copy; a set of that copy
+// leaves the slot pointing into a string freed at the end of the statement.
+// An insertion sort built on get/set read freed memory after its second move
+// (2026-12-09: _sort_unique_lines dropped and duplicated lines, so an
+// up-to-date key left out most of a step's inputs and sae-driver was skipped
+// as up to date after its sources changed).
+_strarr_swap(sa: ptr, i: int, j: int) {
+    mem.swap_ptrs(strarr.array(sa) as ptr, i, j)
+}
+
 // _glob_sorted_desc(patterns_nl, exclude_nl, by_basename) — every path matching
 // any glob in patterns_nl, minus those containing a newline-listed exclude
 // substring, sorted NEWEST-VERSION-FIRST and returned newline-joined ("" if
@@ -2383,22 +2398,14 @@ _glob_sorted_desc(patterns_nl: string, exclude_nl: string, by_basename: int) -> 
     // JDKs), so O(n^2) is fine. Done inline with version_compare rather than
     // sort.strings_by(…, fn): a comparator passed as a fn-value from a LIBRARY
     // module is dead-code-eliminated (E0300 bldr__gsd_cmp_* undefined at the
-    // test-build link) — the strarr owns its copies so set/get permute safely.
+    // test-build link). Moved by _strarr_swap, never strarr.set (see there).
     a = 1
     while a < n {
-        cur = strarr.get(sa, a)
-        curk = _gsd_key(cur, by_basename)
-        b = a - 1
-        done = 0
-        while b >= 0 && done == 0 {
-            if string.version_compare(_gsd_key(strarr.get(sa, b), by_basename), curk) > 0 {
-                strarr.set(sa, b + 1, strarr.get(sa, b))
-                b = b - 1
-            } else {
-                done = 1
-            }
+        b = a
+        while b > 0 && string.version_compare(_gsd_key(strarr.get(sa, b - 1), by_basename), _gsd_key(strarr.get(sa, b), by_basename)) > 0 {
+            _strarr_swap(sa, b - 1, b)
+            b = b - 1
         }
-        strarr.set(sa, b + 1, cur)
         a = a + 1
     }
     out = ""
@@ -3284,20 +3291,7 @@ _sort_unique_lines(text: string) -> string {
     }
     string.array_free(parts)
     m = strarr.size(sa)
-    a = 1
-    while a < m {
-        cur = strarr.get(sa, a)
-        b = a - 1
-        done = 0
-        while b >= 0 && done == 0 {
-            if string.compare(strarr.get(sa, b), cur) > 0 {
-                strarr.set(sa, b + 1, strarr.get(sa, b))
-                b = b - 1
-            } else { done = 1 }
-        }
-        strarr.set(sa, b + 1, cur)
-        a = a + 1
-    }
+    sort.strings(strarr.array(sa))
     out = ""
     prev = ""
     k = 0

@@ -427,18 +427,61 @@ _c_lines(l: ptr) {
 }
 
 // _c_inputs(srcs) — what an up-to-date key hashes for a C step: the sources
-// named, and every header under the node's dir (a header edit must rebuild;
-// a dependency's generated headers come in through its stamp).
+// named, every header under the node's dir, and the headers beside each C
+// source outside it (a header edit must rebuild; a dependency's generated
+// headers come in through its stamp). `**/*.h` walks the node's dir without
+// following a symlink, so a source reached through one (sae's
+// aether-ui -> ../aether-ui, whose backend .c files include the .h beside
+// them) had its headers left out of the key: an edit to one was skipped as
+// up to date. Each such source's own dir is named as `<dir>/*.h`, which is
+// walked through the link.
 _c_inputs(srcs: ptr) {
     out = list.new()
+    dirs = map.new()
     i = 0
     while i < list.size(srcs) {
         e, _ = list.get_string(srcs, i)
         _a = list.add(out, e)
+        if string.ends_with(e, ".ae") == 0 {
+            sl = _c_last_slash(e)
+            if sl > 0 {
+                d = string.substring(e, 0, sl)
+                if map.has(dirs, d) == 0 {
+                    _m = map.put(dirs, d, "1")
+                    _d = list.add(out, string.concat(d, "/*.h"))
+                }
+            }
+        }
         i = i + 1
     }
     _h = list.add(out, "**/*.h")
     return out
+}
+
+// _c_add_toolchain(opts, out) — add the aetherc that compiles the Aether
+// sources and the libaether.a they link to an up-to-date key's inputs, by
+// content. The command text names aetherc by path only, and an install whose
+// path carries no version (~/.aether/bin/aetherc), or a dev tree rebuilt in
+// place, gave a new compiler and runtime the old key: the binary was kept
+// from the toolchain before.
+_c_add_toolchain(opts: ptr, out: ptr) {
+    tc = _aetherc_bin(opts)
+    if file.exists(tc) == 1 { _t = list.add(out, tc) }
+    ld = _libaether_dir(opts)
+    if string.length(ld) > 0 {
+        la = path.join(ld, "libaether.a")
+        if file.exists(la) == 1 { _l = list.add(out, la) }
+    }
+}
+
+// _c_last_slash(s) — the index of the last '/' in s, or -1.
+_c_last_slash(s: string) -> int {
+    i = string.length(s) - 1
+    while i >= 0 {
+        if string.char_at(s, i) == 47 { return i }
+        i = i - 1
+    }
+    return -1
 }
 
 builder compile(): int {
@@ -552,6 +595,7 @@ builder aether_objects(): int {
         _go = list.add(gos, path.join(gen_dir, string.concat(_gen_stem(aer), "_gen.o")))
         ai = ai + 1
     }
+    _c_add_toolchain(_builder, ae_in)
     ukey, uok = bldr._uptodate_key(ctx, "c.aether_objects", "${_aetherc_env(_builder)}${_aetherc_bin(_builder)} --emit=lib${_with_flag(_builder)}\n${compiler} ${cflags}${_aether_incs(_builder)}\n${_c_lines(ae_srcs)}", ae_in)
     uouts = bldr._uptodate_outs(ctx, gos)
     if bldr._uptodate_check(ctx, "c.aether_objects", ukey, uok, uouts) == 1 {
@@ -924,7 +968,9 @@ builder program(): int {
     string.array_free(dop)
     step_name = string.concat("c.program-", out_name)
     prog_cmd = "cd ${source_dir} && ${compiler} ${cflags}${inc_flags}\nlink ${link_flags} -o ${out_path}\n${_aetherc_env(_builder)}${_aetherc_bin(_builder)}${_with_flag(_builder)}\n${_c_lines(change_set)}"
-    ukey, uok = bldr._uptodate_key(ctx, step_name, prog_cmd, _c_inputs(change_set))
+    prog_in = _c_inputs(change_set)
+    if cn > 0 { _c_add_toolchain(_builder, prog_in) }
+    ukey, uok = bldr._uptodate_key(ctx, step_name, prog_cmd, prog_in)
     out_l = list.new()
     _oa = list.add(out_l, out_path)
     uouts = bldr._uptodate_outs(ctx, out_l)

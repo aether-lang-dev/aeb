@@ -35,6 +35,15 @@ main() {
             spec.assert_str_eq(_sort_unique_lines("b\na\n\nb\nc"), "a\nb\nc", "sorted unique")
             spec.assert_str_eq(_sort_unique_lines(""), "", "empty")
         }
+        // Reversed input moves every line more than once. The sort used to
+        // move lines with strarr.get/set, which left a slot pointing into a
+        // freed string after the second move: "c\nb\na" came back as "a"
+        // and blanks, and a longer list as duplicates of a few lines.
+        spec.it("sorts reversed and longer input without losing a line") callback {
+            spec.assert_str_eq(_sort_unique_lines("c\nb\na"), "a\nb\nc", "reversed")
+            spec.assert_str_eq(_sort_unique_lines("src/z.c\nsrc/y.c\nlib/x.ae\nsrc/y.c\naa/w.h\nui/module.ae\nlower/module.ae\nb.c"),
+                "aa/w.h\nb.c\nlib/x.ae\nlower/module.ae\nsrc/y.c\nsrc/z.c\nui/module.ae", "eight lines, one repeated")
+        }
     }
 
     spec.describe(fw, "_task_key_text") {

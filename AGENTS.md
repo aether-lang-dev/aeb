@@ -493,6 +493,14 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   calls any builder makes (`bldr._uptodate_key` / `_uptodate_check` /
   `_uptodate_record`, doc comment above them); c (all four builders), cpp,
   zig, dart.compile and moonbit.build use it (`itests/sdk-up-to-date.sh`).
+  c's inputs: sources, the import closure, `**/*.h`, `<dir>/*.h` beside a
+  source outside the node's dir (the walk does not follow symlinks), and the
+  aetherc and libaether.a by content (`itests/c-uptodate-key-inputs.sh`).
+  Never move strarr elements with `strarr.set(sa, i, strarr.get(sa, j))`:
+  set stores the bytes, and the next get of that slot is a copy freed at the
+  end of the statement; swap pointers (`bldr._strarr_swap`) or
+  `sort.strings(strarr.array(sa))`. It corrupted every key's input list
+  until 2026-12-09.
   Builders that write a directory or run a project's own tool (nim, elixir,
   haskell, erlang, maven.install, javascript.build: all via `_run_project`;
   and swift, gleam, webpack, angular) skip only when the build file declares

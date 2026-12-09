@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **An up-to-date step is no longer skipped after an input it names changed.**
+  The key's input list went through a sort (`bldr._sort_unique_lines`) that
+  moved lines with `strarr.get`/`strarr.set`; `set` stores a string's bytes,
+  so after its second move a slot pointed into a freed string and the list
+  came back with lines lost and others repeated. The key then hashed only a
+  few of the step's inputs: on Linux an edit to a dropped file (sae's
+  imported `lower/module.ae`, `ui/module.ae`) left `sae-driver` "up to date"
+  with a binary a day old; on macOS a lost line read as the node's dir, the
+  key could not be formed and the step ran every time. Every builder on the
+  skip was affected (`sh.task`, `pwsh.task`, c, cpp, zig, `dart.compile`,
+  `moonbit.build`, declared `inputs(...)`), and the version-sorted JDK and
+  Groovy jar lists sorted the same way. Both now sort by swapping pointers.
+  `itests/c-uptodate-key-inputs.sh`, `tests/test_bldr_task.ae`.
+- **c's up-to-date key holds the headers beside a source outside the node's
+  dir.** `**/*.h` does not follow a symlink, so the headers of a source
+  reached through one (sae's `aether-ui -> ../aether-ui` backend) were left
+  out, and a header edit was skipped. Each source's own dir is now named as
+  `<dir>/*.h`.
+- **c.program and c.aether_objects key on the Aether toolchain's content**:
+  the aetherc that compiles and the `libaether.a` that links, so an upgrade
+  under an unversioned path (`~/.aether/bin/aetherc`) or a dev tree rebuilt
+  in place relinks.
+
 ## v0.353 (2026-12-08)
 
 ### Added

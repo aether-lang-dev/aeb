@@ -216,11 +216,11 @@ Grammar: c.compile, c.program, c.tests, c.aether_objects, c.generated_header (pl
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| c | compile | aeb | lib/c/module.ae:473 | `${compiler}` | c.compile |
-| c | compile | aeb | lib/c/module.ae:926 | `${compiler}` | c.program |
-| c | test | aeb | lib/c/module.ae:1130 | `bldr._sh(cmd)` | c.tests |
-| c | package | aeb | lib/c/module.ae:1007 | `${compiler}` | c.program |
-| c | incremental | module-only | lib/c/module.ae:473 | `_uptodate_key` | c.compile |
+| c | compile | aeb | lib/c/module.ae:516 | `${compiler}` | c.compile |
+| c | compile | aeb | lib/c/module.ae:970 | `${compiler}` | c.program |
+| c | test | aeb | lib/c/module.ae:1176 | `bldr._sh(cmd)` | c.tests |
+| c | package | aeb | lib/c/module.ae:1053 | `${compiler}` | c.program |
+| c | incremental | module-only | lib/c/module.ae:516 | `_uptodate_key` | c.compile |
 
 ### clojure
 
