@@ -4,6 +4,17 @@
 
 ### Added
 
+- **`rust.rustc_test` runs what `cargo test` runs.** It used to build only
+  the crate root with `--test`, so a crate moved off Cargo lost its
+  integration tests and doc tests and still read PASS. Now it also builds
+  each `tests/*.rs` and `tests/<dir>/main.rs` as its own crate linked
+  against the crate (a bin crate's binary is `CARGO_BIN_EXE_<name>`), and
+  runs a lib's doc tests with `rustdoc --test`; the counts go into one row.
+  Tests run from the package dir, as Cargo runs them. `doctests("off")` and
+  `integration_tests("off")` opt out, as `doctest = false` and
+  `autotests = false` do. Test binaries are no longer recompiled when
+  nothing they are built from changed.
+
 - **Test steps skip when up to date, opt-in.** A test builder whose build
   file declares `inputs(...)` (`import bldr (inputs)`) is skipped while
   those inputs, its scripts or test binary, its command and the build file

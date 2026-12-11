@@ -2,7 +2,7 @@
 // what a build script's output means (Cargo's custom_build.rs rules), the
 // environment it and the crate's rustc see, and the extra rustc arguments.
 import std.spec
-import rust (bs_output, cfg_env, env_prefix, build_script_cmd, rustc_tier2_args, pkg_env, crates_io_url)
+import rust (bs_output, cfg_env, env_prefix, build_script_cmd, rustc_tier2_args, rustdoc_tier2_args, pkg_env, crates_io_url)
 import std.list
 import std.map
 import std.string
@@ -85,6 +85,7 @@ main() {
             got = rustc_tier2_args(bs, nat, "warn", "-")
             spec.assert_str_eq(got, " --cfg 'fast' -l 'z' -L 'native=/z' -L 'native=/below' --cap-lints warn", "args")
             spec.assert_str_eq(rustc_tier2_args(null, list.new(), "", "-"), "", "nothing to add")
+            spec.assert_str_eq(rustdoc_tier2_args(bs, nat, "warn", "-"), " --cfg 'fast' -L 'native=/z' -L 'native=/below' --cap-lints warn", "rustdoc takes no -l")
         }
         spec.it("Cargo's --check-cfg pair, with the declared features") callback {
             got = rustc_tier2_args(null, list.new(), "", "default,std")

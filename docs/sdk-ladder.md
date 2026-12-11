@@ -560,12 +560,12 @@ Grammar: rust.rustc, rust.rustc_test, rust.cargo_project, rust.cargo_project_exi
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| rust | compile | aeb | lib/rust/module.ae:2023 | `rustc_cmd(` | rust.rustc |
-| rust | test | aeb | lib/rust/module.ae:2023 | `rustc_cmd(` | rust.rustc_test |
+| rust | compile | aeb | lib/rust/module.ae:2040 | `rustc_cmd(` | rust.rustc |
+| rust | test | aeb | lib/rust/module.ae:2040 | `rustc_cmd(` | rust.rustc_test |
 | rust | resolve | aeb | lib/rust/module.ae:1975 | `rust_dep_dirs_including_transitive` | rust.rustc |
-| rust | incremental | module-only | lib/rust/module.ae:2080 | `_rustc_key(` | rust.rustc |
-| rust | resolve | lockfile | lib/rust/module.ae:2550 | `_crate_source(` | rust.rustc (crates_io, from `aeb cargo add`) |
-| rust | compile | aeb | lib/rust/module.ae:2398 | `build_script_cmd(` | rust.rustc (build_script) |
+| rust | incremental | module-only | lib/rust/module.ae:2097 | `_rustc_key(` | rust.rustc |
+| rust | resolve | lockfile | lib/rust/module.ae:2579 | `_crate_source(` | rust.rustc (crates_io, from `aeb cargo add`) |
+| rust | compile | aeb | lib/rust/module.ae:2415 | `build_script_cmd(` | rust.rustc (build_script) |
 | rust | compile | delegated | lib/rust/module.ae:1383 | `cargo build` | rust.cargo_project |
 | rust | compile | delegated | lib/rust/module.ae:1238 | `cargo_build_cmd` | rust.cargo_project_existing |
 | rust | compile | delegated | lib/rust/module.ae:1718 | `cargo build -p` | rust.build_crate |

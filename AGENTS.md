@@ -557,7 +557,11 @@ runtime tree to `$PREFIX/share/aeb/`, with a wrapper at
   `-C debuginfo=2`, members get `-C incremental` and no `--cap-lints`, and
   build scripts see `CARGO_CFG_*` from `rustc --print cfg` minus `feature`
   and `debug_assertions`. Tier 1 implements the in-tree subset (lib,
-  proc-macro, cdylib, bin; no build scripts, no crates.io) and publishes
+  proc-macro, cdylib, bin; no build scripts, no crates.io). `rust.rustc_test` runs
+  what `cargo test` runs (2026-12-11): unit tests, each `tests/*.rs` /
+  `tests/<dir>/main.rs` against the crate, a lib's doc tests by
+  `rustdoc --test` (no `-l`: the rlib carries the link libs), all from the
+  package dir; before that a crate off Cargo silently lost two of the three. Tier 1 publishes
   `rust_crate` ("name=path") + `rust_dep_dirs_including_transitive`; a cdylib
   also publishes `shared_library_deps_including_transitive`. Reuse key: the
   command line plus the content of rustc's own dep-info inputs and the

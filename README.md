@@ -1666,7 +1666,10 @@ import rust
 // --extern / -L dependency= (lib, proc-macro, cdylib, bin)
 dep("crates/util/.build.ae")
 rust.rustc() { crate_type("bin") }      // crate_root, edition, cfg, features
-rust.rustc_test()                       // rustc --test, run, count
+rust.rustc_test()                       // what cargo test runs: unit tests
+                                        // (rustc --test), tests/*.rs, and a
+                                        // lib's doc tests (rustdoc --test)
+                                        // doctests("off"), integration_tests("off")
 rust.rustc() { build_script("build.rs") }   // aeb runs it, as Cargo would
 // crates.io: `aeb cargo add serde@1+derive` resolves once (cargo metadata)
 // and writes third_party/rust/<name>/<ver>/.crate.ae per crate, pinned by

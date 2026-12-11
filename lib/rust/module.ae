@@ -1983,8 +1983,11 @@ builder consumer_example(): int {
 //       features("fast,json")       // each becomes --cfg feature="x"
 //       profile("release")          // -C opt-level=3; default -C debuginfo=2
 //   }
-//   rust.rustc_test() { ... }       // the same crate built with --test, run,
-//                                   // and its `test result:` lines counted
+//   rust.rustc_test() { ... }       // what cargo test runs: the crate built
+//                                   // with --test, tests/*.rs, and a lib's
+//                                   // doc tests; `test result:` lines summed
+//       doctests("off")             // as Cargo's doctest = false
+//       integration_tests("off")    // as Cargo's autotests = false
 //
 // A crate is not recompiled when its key is unchanged: the rustc command line
 // and the content of every source rustc itself listed (--emit=dep-info) and
@@ -2001,6 +2004,20 @@ cfg(_ctx: ptr, c: string) {
     if map.has(_ctx, "rustc_cfgs") == 0 { _e1 = map.put(_ctx, "rustc_cfgs", list.new()) }
     l, _ = map.get(_ctx, "rustc_cfgs")
     _e2 = list.add(l, string.concat(c, ""))
+}
+
+// doctests("off") — rust.rustc_test does not run the crate's doc tests
+// (Cargo's `doctest = false`). Default "on" for a lib.
+doctests(_ctx: ptr, v: string) {
+    _w = bldr._setter_word("rust.doctests", v, "on|off")
+    _e = map.put(_ctx, "doctests", v)
+}
+
+// integration_tests("off") — rust.rustc_test does not build tests/*.rs
+// (Cargo's `autotests = false`). Default "on".
+integration_tests(_ctx: ptr, v: string) {
+    _w = bldr._setter_word("rust.integration_tests", v, "on|off")
+    _e = map.put(_ctx, "integration_tests", v)
 }
 
 // _rustc_out_name(name, ctype) — the file rustc writes for a crate type.
@@ -2463,6 +2480,17 @@ check_cfg_args(declared: string) {
 // null); native a list of "kind=path" or "path"; declared a csv, or "-" for
 // unknown. Pure.
 rustc_tier2_args(bs: ptr, native: ptr, cap: string, declared: string) {
+    return _tier2_args(bs, native, cap, declared, 1)
+}
+
+// rustdoc_tier2_args(bs, native, cap, declared) — rustc_tier2_args less the
+// link libs: rustdoc takes no -l, and the doc tests link the crate's rlib,
+// which carries them. Pure.
+rustdoc_tier2_args(bs: ptr, native: ptr, cap: string, declared: string) {
+    return _tier2_args(bs, native, cap, declared, 0)
+}
+
+_tier2_args(bs: ptr, native: ptr, cap: string, declared: string, link_libs: int) {
     c = ""
     has_checks = 0
     if bs != null {
@@ -2491,6 +2519,7 @@ rustc_tier2_args(bs: ptr, native: ptr, cap: string, declared: string) {
         }
         ll, _ = map.get(bs, "link_lib")
         i = 0
+        if link_libs == 0 { i = list.size(ll) }
         while i < list.size(ll) {
             v, _ = list.get_string(ll, i)
             c = string.concat(c, " -l ${_sq(v)}")
@@ -3019,6 +3048,7 @@ _tier2(ctx: ptr, b: ptr, name: string, edition: string, root_src: string, featur
         if string.equals(declared, "-") == 1 && has_bs == 1 { declared = features }
     }
     _m8 = map.put(r, "extra", rustc_tier2_args(bs, native, cap, declared))
+    _m9 = map.put(r, "extra_doc", rustdoc_tier2_args(bs, native, cap, declared))
     return r
 }
 
@@ -3065,6 +3095,98 @@ _tier2_cmd(t2: ptr, cmd: string) {
     return string.concat(string.concat(env, cmd), extra)
 }
 
+// _rustc_reuse(cmd, out_file, dfile, keyf, externs, up_msg, run_msg) — run
+// cmd unless out_file exists and the key (_rustc_key) matches the one kept
+// in keyf. Prints up_msg or run_msg. The command's exit code (0 when reused).
+_rustc_reuse(cmd: string, out_file: string, dfile: string, keyf: string, externs: ptr, up_msg: string, run_msg: string) {
+    key_now = ""
+    if file.exists(out_file) == 1 { key_now = _rustc_key(cmd, dfile, externs) }
+    stored, _se = io.read_file(keyf)
+    if string.length(key_now) > 0 && string.equals(string.trim(stored), key_now) == 1 {
+        println(up_msg)
+        return 0
+    }
+    if file.exists(keyf) == 1 { fs.unlink(keyf) }
+    println(run_msg)
+    rc = bldr._sh(cmd)
+    if rc != 0 { return rc }
+    k2 = _rustc_key(cmd, dfile, externs)
+    if string.length(k2) > 0 { _wk = io.write_file(keyf, string.concat(k2, "\n")) }
+    return 0
+}
+
+// rustdoc_test_cmd — `rustdoc --test` over a crate root, as `cargo test`
+// runs doc tests: the crate's own rlib as an --extern of its own name, its
+// deps' --extern and -L dependency= arguments, its features and cfgs.
+// Pure: tests/test_rustc_cmd.ae.
+rustdoc_test_cmd(rustdoc: string, name: string, edition: string, root_src: string, rlib: string, cfgs: ptr, features: string, externs: ptr, ldirs: ptr) {
+    c = "${_sq(rustdoc)} --test ${_sq(root_src)} --crate-name ${name} --edition=${edition}"
+    if string.length(features) > 0 {
+        fs_ = string.split(features, ",")
+        fn = string.array_size(fs_)
+        fi = 0
+        while fi < fn {
+            f = string.trim(string.array_get(fs_, fi))
+            if string.length(f) > 0 {
+                fv = string.concat(string.concat("feature=\"", f), "\"")
+                c = string.concat(c, string.concat(" --cfg ", _sq(fv)))
+            }
+            fi = fi + 1
+        }
+        string.array_free(fs_)
+    }
+    i = 0
+    while i < list.size(cfgs) {
+        cf, _ = list.get_string(cfgs, i)
+        c = string.concat(c, " --cfg ${_sq(cf)}")
+        i = i + 1
+    }
+    c = string.concat(c, string.concat(" -L ", _sq(string.concat("dependency=", path.dirname(rlib)))))
+    j = 0
+    while j < list.size(ldirs) {
+        d, _ = list.get_string(ldirs, j)
+        c = string.concat(c, string.concat(" -L ", _sq(string.concat("dependency=", d))))
+        j = j + 1
+    }
+    c = string.concat(c, " --extern ${_sq(string.concat(string.concat(name, "="), rlib))}")
+    k = 0
+    while k < list.size(externs) {
+        e, _ = list.get_string(externs, k)
+        c = string.concat(c, " --extern ${_sq(e)}")
+        k = k + 1
+    }
+    return c
+}
+
+// integration_test_files(pkg_dir) — Cargo's test targets: tests/*.rs and
+// tests/<dir>/main.rs, one crate each, sorted. Newline-joined, "" for none.
+integration_test_files(pkg_dir: string) {
+    t = path.join(pkg_dir, "tests")
+    a = bldr._glob_lines(path.join(t, "*.rs"))
+    b = bldr._glob_lines(path.join(t, "*/main.rs"))
+    return bldr._sort_unique_lines(string.concat(string.concat(a, "\n"), b))
+}
+
+// _integration_test_name(file) — the crate name Cargo gives a test target:
+// the file's stem, or its directory's name for tests/<dir>/main.rs.
+_integration_test_name(f: string) {
+    stem = path.basename(f)
+    if string.equals(stem, "main.rs") == 1 { stem = path.basename(path.dirname(f)) }
+    if string.ends_with(stem, ".rs") == 1 { stem = string.substring(stem, 0, string.length(stem) - 3) }
+    return string.replace_all(stem, "-", "_")
+}
+
+// _run_tee_counts(ctx, cmd, log, rc_file) — run one test binary (or rustdoc
+// --test), tee'd to log; returns exit code, passed, failed, ignored. A
+// non-zero exit with no failure counted counts one failure.
+_run_tee_counts(cmd: string, log: string, rc_file: string) {
+    ec = bldr._sh_tee(cmd, log, rc_file)
+    text, _re = fs.read(log)
+    p, f, g, _n = _parse_cargo_test_counts(text)
+    if ec != 0 && f == 0 { f = 1 }
+    return ec, p, f, g
+}
+
 // rust.rustc() — compile this node's crate with rustc. See the section header.
 builder rustc(): int {
     ctx = builder_context()
@@ -3098,22 +3220,11 @@ builder rustc(): int {
     cmd = _tier2_cmd(t2, cmd)
     dfile = path.join(target_dir, "${name}.d")
     keyf = path.join(target_dir, ".rustc.key")
-    key_now = ""
-    if file.exists(out_file) == 1 { key_now = _rustc_key(cmd, dfile, externs) }
-    stored, _se = io.read_file(keyf)
-    if string.length(key_now) > 0 && string.equals(string.trim(stored), key_now) == 1 {
-        println("${mod_dir}: rustc: ${name} up to date")
-    } else {
-        if file.exists(keyf) == 1 { fs.unlink(keyf) }
-        println("${mod_dir}: rustc ${ctype} ${name}")
-        rc = bldr._sh(cmd)
-        if rc != 0 {
-            println("${mod_dir}: rustc FAILED")
-            bldr.fail(ctx, "rustc FAILED")
-            return rc
-        }
-        k2 = _rustc_key(cmd, dfile, externs)
-        if string.length(k2) > 0 { _wk = io.write_file(keyf, string.concat(k2, "\n")) }
+    rc = _rustc_reuse(cmd, out_file, dfile, keyf, externs, "${mod_dir}: rustc: ${name} up to date", "${mod_dir}: rustc ${ctype} ${name}")
+    if rc != 0 {
+        println("${mod_dir}: rustc FAILED")
+        bldr.fail(ctx, "rustc FAILED")
+        return rc
     }
     // What dependents need: this crate as an --extern, and where to look for
     // everything it was built against.
@@ -3144,7 +3255,11 @@ list_of1(s: string) {
     return l
 }
 
-// rust.rustc_test() — build this node's crate with --test, run it, count.
+// rust.rustc_test() — what `cargo test` runs for this node's crate: its unit
+// tests (the crate built with --test), each integration test (tests/*.rs and
+// tests/<dir>/main.rs, one crate each, linked against the crate), and, for a
+// lib, its doc tests (rustdoc --test). Each runs from the package dir, as
+// Cargo runs them, and the counts are summed into one row.
 builder rustc_test(): int {
     ctx = builder_context()
     if ctx == 0 { return 0 }
@@ -3166,24 +3281,122 @@ builder rustc_test(): int {
         bldr.fail(ctx, "rustc_test: crate root not found")
         return 1
     }
+    pkg_dir, _ = map.get_string(t2, "manifest_dir")
     deps, _ = map.get(t2, "deps")
     externs, _ = map.get(deps, "externs")
     ldirs, _ = map.get(deps, "ldirs")
+    want_doc = 0
+    if string.equals(ctype, "lib") == 1 || string.equals(ctype, "rlib") == 1 { want_doc = 1 }
+    it_files = ""
+    if _builder != null {
+        if map.has(_builder, "doctests") == 1 {
+            dv, _ = map.get_string(_builder, "doctests")
+            if string.equals(dv, "off") == 1 { want_doc = 0 }
+        }
+    }
+    it_on = 1
+    if _builder != null && map.has(_builder, "integration_tests") == 1 {
+        iv, _ = map.get_string(_builder, "integration_tests")
+        if string.equals(iv, "off") == 1 { it_on = 0 }
+    }
+    if it_on == 1 { it_files = integration_test_files(pkg_dir) }
     test_bin = path.join(target_dir, "${name}-test")
     cmd = rustc_cmd(_rustc_bin(), name, edition, ctype, root_src, target_dir, test_bin, "test", release, cfgs, features, externs, ldirs, 1)
     cmd = _tier2_cmd(t2, cmd)
-    println("${mod_dir}: rustc --test ${name}")
-    rc = bldr._sh(cmd)
+    rc = _rustc_reuse(cmd, test_bin, path.join(target_dir, "${name}-test.d"), path.join(target_dir, ".rustc-test.key"), externs, "${mod_dir}: rustc --test ${name} up to date", "${mod_dir}: rustc --test ${name}")
     if rc != 0 {
         bldr._record_test_result(ctx, 0, 1)
         println("${mod_dir}: tests FAILED (did not compile)")
         bldr.fail(ctx, "rustc --test FAILED")
         return rc
     }
-    // Up to date (declared inputs(...)): the test binary just built, which
-    // holds the crate and its rlibs, and the --extern files it was built
-    // against (a proc-macro or dylib it loads).
+    // Integration and doc tests use the crate itself, built here as
+    // `rust.rustc()` builds it: an --extern of its own name for a lib, the
+    // binary as CARGO_BIN_EXE_<name> for a bin (Cargo sets both).
+    crate_out = ""
+    self_ext = list.new()
+    bin_env = ""
+    if want_doc == 1 || (string.length(it_files) > 0 && string.equals(ctype, "cdylib") == 0) {
+        crate_out = path.join(target_dir, _rustc_out_name(name, ctype))
+        meta_h, _mh = cache.hash_inputs(list_of1(mod_dir))
+        lcmd = rustc_cmd(_rustc_bin(), name, edition, ctype, root_src, target_dir, crate_out, string.substring(meta_h, 0, 16), release, cfgs, features, externs, ldirs, 0)
+        lcmd = _tier2_cmd(t2, lcmd)
+        lrc = _rustc_reuse(lcmd, crate_out, path.join(target_dir, "${name}.d"), path.join(target_dir, ".rustc.key"), externs, "${mod_dir}: rustc: ${name} up to date", "${mod_dir}: rustc ${ctype} ${name}")
+        if lrc != 0 {
+            bldr._record_test_result(ctx, 0, 1)
+            println("${mod_dir}: tests FAILED (${name} did not compile)")
+            bldr.fail(ctx, "rustc FAILED")
+            return lrc
+        }
+        if string.equals(ctype, "bin") == 1 {
+            bin_env = "CARGO_BIN_EXE_${name}=${_sq(crate_out)} "
+        } else {
+            _se = list.add(self_ext, "${name}=${crate_out}")
+        }
+    }
+    it_ext = list.new()
+    ei = 0
+    while ei < list.size(self_ext) {
+        sv, _ = list.get_string(self_ext, ei)
+        _a1 = list.add(it_ext, sv)
+        ei = ei + 1
+    }
+    ei = 0
+    while ei < list.size(externs) {
+        xv, _ = list.get_string(externs, ei)
+        _a2 = list.add(it_ext, xv)
+        ei = ei + 1
+    }
+    it_bins = list.new()
+    if string.length(it_files) > 0 {
+        itl = string.split(it_files, "\n")
+        itn = string.array_size(itl)
+        ii = 0
+        while ii < itn {
+            itf = string.trim(string.array_get(itl, ii))
+            ii = ii + 1
+            if string.length(itf) > 0 {
+                itname = _integration_test_name(itf)
+                itbin = path.join(target_dir, "it-${itname}")
+                icmd = rustc_cmd(_rustc_bin(), itname, edition, "bin", itf, target_dir, itbin, "it-${itname}", release, cfgs, features, it_ext, ldirs, 1)
+                icmd = string.concat(bin_env, _tier2_cmd(t2, icmd))
+                irc = _rustc_reuse(icmd, itbin, string.concat(itbin, ".d"), path.join(target_dir, ".rustc-it-${itname}.key"), it_ext, "${mod_dir}: rustc --test ${itname} up to date", "${mod_dir}: rustc --test ${itname} (tests/)")
+                if irc != 0 {
+                    string.array_free(itl)
+                    bldr._record_test_result(ctx, 0, 1)
+                    println("${mod_dir}: tests FAILED (integration test ${itname} did not compile)")
+                    bldr.fail(ctx, "rustc --test ${itname} FAILED")
+                    return irc
+                }
+                _ab = list.add(it_bins, itbin)
+            }
+        }
+        string.array_free(itl)
+    }
+    doc_cmd = ""
+    if want_doc == 1 {
+        denv, _ = map.get_string(t2, "env")
+        dextra, _ = map.get_string(t2, "extra_doc")
+        rustdoc = path.join(path.dirname(_rustc_bin()), "rustdoc")
+        if file.exists(rustdoc) == 0 { rustdoc = "rustdoc" }
+        doc_cmd = string.concat(string.concat(denv, rustdoc_test_cmd(rustdoc, name, edition, root_src, crate_out, cfgs, features, externs, ldirs)), dextra)
+    }
+    // Up to date (declared inputs(...)): every test binary just built, the
+    // crate they link, the --extern files they were built against, and the
+    // doc-test command (rustdoc compiles the doc tests when it runs them).
+    cd = "cd ${_sq(pkg_dir)} && "
+    run_unit = string.concat(cd, _sq(test_bin))
+    ukey_cmd = run_unit
     uextra = bldr._utt_list(test_bin, "\n")
+    if string.length(crate_out) > 0 { _uc = bldr._utt_add(uextra, crate_out) }
+    bi = 0
+    while bi < list.size(it_bins) {
+        bv, _ = list.get_string(it_bins, bi)
+        _ub = bldr._utt_add(uextra, bv)
+        ukey_cmd = string.concat(ukey_cmd, string.concat("\n", bv))
+        bi = bi + 1
+    }
+    if string.length(doc_cmd) > 0 { ukey_cmd = string.concat(ukey_cmd, string.concat("\n", doc_cmd)) }
     ue = 0
     while ue < list.size(externs) {
         ex, _ = list.get_string(externs, ue)
@@ -3192,21 +3405,36 @@ builder rustc_test(): int {
         ue = ue + 1
     }
     uname = "rust.rustc_test-${name}"
-    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, uname, _sq(test_bin), uextra)
+    ukey, uok, ufresh = bldr._uptodate_test_check(ctx, _builder, uname, ukey_cmd, uextra)
     if ufresh == 1 { return 0 }
-    out_path = path.join(target_dir, "test_output.log")
     rc_file = path.join(target_dir, "test_exit.rc")
-    exit_code = bldr._sh_tee(_sq(test_bin), out_path, rc_file)
-    out_text, _orerr = fs.read(out_path)
-    cp, cf, ci, cn = _parse_cargo_test_counts(out_text)
+    exit_code, cp, cf, ci = _run_tee_counts(run_unit, path.join(target_dir, "test_output.log"), rc_file)
+    bi = 0
+    while bi < list.size(it_bins) {
+        bv, _ = list.get_string(it_bins, bi)
+        bn = path.basename(bv)
+        println("${mod_dir}: running tests/ ${string.substring(bn, 3, string.length(bn))}")
+        e2, p2, f2, g2 = _run_tee_counts(string.concat(cd, _sq(bv)), path.join(target_dir, "test_output-${bn}.log"), rc_file)
+        if e2 != 0 { exit_code = e2 }
+        cp = cp + p2
+        cf = cf + f2
+        ci = ci + g2
+        bi = bi + 1
+    }
+    if string.length(doc_cmd) > 0 {
+        println("${mod_dir}: running doc tests")
+        e3, p3, f3, g3 = _run_tee_counts(string.concat(cd, doc_cmd), path.join(target_dir, "doctest_output.log"), rc_file)
+        if e3 != 0 { exit_code = e3 }
+        cp = cp + p3
+        cf = cf + f3
+        ci = ci + g3
+    }
+    bldr._record_test_result_skips(ctx, cp, cf, ci)
     if exit_code != 0 {
-        if cf == 0 { cf = 1 }
-        bldr._record_test_result_skips(ctx, cp, cf, ci)
         println("${mod_dir}: tests FAILED")
         bldr.fail(ctx, "rust tests FAILED")
         return exit_code
     }
-    bldr._record_test_result_skips(ctx, cp, cf, ci)
     println("${mod_dir}: tests PASSED (${cp} passed, ${ci} ignored)")
     return bldr._uptodate_test_record(ctx, uname, ukey, uok)
 }

@@ -1,7 +1,7 @@
 // rust.rustc_cmd: the rustc command line for one crate, with the argument
 // shapes Cargo itself uses (checked against `cargo build -vv`).
 import std.spec
-import rust (rustc_cmd)
+import rust (rustc_cmd, rustdoc_test_cmd)
 import std.list
 import std.string
 
@@ -27,6 +27,18 @@ main() {
             got = rustc_cmd("rustc", "u", "2018", "lib", "/s/lib.rs", "/t", "/t/u-test", "x", 1, list.new(), "", list.new(), list.new(), 1)
             spec.assert_true(string.contains(got, "--test --emit=dep-info,link -o '/t/u-test' -C opt-level=3") == 1, got)
             spec.assert_true(string.contains(got, "--crate-type") == 0, "no crate type under --test")
+        }
+    }
+    spec.describe(fw, "rust.rustdoc_test_cmd") {
+        spec.it("doc tests see the crate's own rlib and its deps, as cargo test passes them") callback {
+            cfgs = list.new()
+            _c = list.add(cfgs, "fast")
+            ext = list.new()
+            _e = list.add(ext, "util=/t/util/libutil.rlib")
+            dirs = list.new()
+            _d = list.add(dirs, "/t/util")
+            got = rustdoc_test_cmd("rustdoc", "app", "2021", "/s/src/lib.rs", "/t/app/libapp.rlib", cfgs, "json", ext, dirs)
+            spec.assert_str_eq(got, "'rustdoc' --test '/s/src/lib.rs' --crate-name app --edition=2021 --cfg 'feature=\"json\"' --cfg 'fast' -L 'dependency=/t/app' -L 'dependency=/t/util' --extern 'app=/t/app/libapp.rlib' --extern 'util=/t/util/libutil.rlib'", "doc")
         }
     }
     return spec.run_summary(fw)
