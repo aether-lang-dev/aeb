@@ -4,6 +4,22 @@
 
 ### Added
 
+- **A module's `@cflags` and `@pkg_config` reach the build (Aether
+  0.1007.0).** aeb's manual `aether.program` link and `c.program` read the
+  generated C's `// aether-cflags:` and `// aether-pkg-config(-optional):`
+  lines, as `ae build` does: the flags go on the compile of the generated C
+  and of every `@source` file (Objective-C compiled apart included, so
+  aether-ui's AppKit backend gets its `-fobjc-arc`), the libraries on the
+  link. aeb runs pkg-config itself (`$PKG_CONFIG` when set), never as a
+  `$(...)` string; a required package it cannot find fails the build by
+  name, an optional one adds its flags and define only when found.
+
+- **`define(NAME)` on `aether.program`** declares a build symbol, as
+  `ae build -D NAME` does, for the manual aetherc compile, the regen
+  compiles and the `ae build` shell-out alike; it is part of the link cache
+  key. `when defined(NAME)` regions and arms, and a module's `@cflags` in
+  them, follow it.
+
 - **`rust.rustc_test` runs what `cargo test` runs.** It used to build only
   the crate root with `--test`, so a crate moved off Cargo lost its
   integration tests and doc tests and still read PASS. Now it also builds
@@ -41,6 +57,22 @@
   gains a 30-input case.
 
 ### Fixed
+
+- **aeb's link of build files kept only the first `-framework`.** Its
+  dedup of `@link` tokens dropped a repeated `-framework`, leaving
+  `-framework A B` on the line for `@link("-framework A -framework B")`;
+  pairs are now one token.
+- **`c.program` relinked on the first unchanged rebuild** after a cold one
+  when its Aether half imported a module that ships C: the up-to-date key
+  named the shipped C from the previous build's generated C, which a cold
+  build did not have. The key recorded is now that of the inputs as the
+  build left them. `itests/c-program-module-source-smoke.sh`, which caught
+  it, had been SKIPping on every recent Aether: its fixture broke on
+  E0305 and the probe read any compile failure as an old toolchain. The
+  fixture is fixed and a probe that does not compile now fails.
+- **The container e2e tests use whichever engine answers,** podman or
+  docker (OrbStack); a podman binary with no reachable machine failed them
+  instead of skipping.
 
 - **kotlinc_test's compile cache key now holds the test sources.** It read
   `string.split`'s array with `list.size`, so the source list it hashed was

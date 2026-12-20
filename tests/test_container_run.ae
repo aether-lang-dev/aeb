@@ -9,13 +9,13 @@
 // test_bash_run.ae), and that aeb actually captures what the
 // container's pid 1 printed.
 //
-// Needs podman + the ruby:alpine image; if podman is absent the test
-// skips cleanly so the suite stays green in minimal environments.
+// Needs podman or docker + the ruby:alpine image; with neither answering the
+// test skips cleanly so the suite stays green in minimal environments.
 
 import std.spec
 import bldr
 import container
-import container(image_ref, command)
+import container(image_ref, command, engine)
 import std.string
 import std.os
 import std.file
@@ -23,11 +23,15 @@ import std.file
 main() {
     fw = spec.init()
 
-    pchk, _ = os.exec("command -v podman >/dev/null 2>&1 && echo y || echo n")
+    // The first engine that answers: podman, else docker (OrbStack or Docker
+    // Desktop on a Mac whose podman machine is stopped). A podman binary with
+    // no reachable VM is not an engine; it used to fail this test, not skip it.
+    eng_raw, _ = os.exec("if podman info >/dev/null 2>&1; then echo podman; elif docker info >/dev/null 2>&1; then echo docker; fi")
+    eng = string.trim(eng_raw)
 
     spec.describe(fw, "container.run e2e") {
         spec.it("returns pid-1 stdout and writes the artifact") callback {
-            if spec.skip_all_if(fw, string.equals(string.trim(pchk), "y") == 0, "container.run e2e skipped — podman not available") == 1 {
+            if spec.skip_all_if(fw, string.length(eng) == 0, "container.run e2e skipped — no podman or docker engine answers") == 1 {
                 return
             }
 
@@ -41,6 +45,7 @@ main() {
             bldr.build(s, "m_container_run") {
                 out = container.run() {
                     image_ref("docker.io/library/ruby:alpine")
+                    engine(eng)
                     command("ruby -e 'puts \"hello-from-aeb-container\"'")
                 }
             }

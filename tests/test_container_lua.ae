@@ -11,12 +11,12 @@
 // straight into the binary. The pair shows
 // the two ways aeb/Aether can run a guest language.
 //
-// Needs podman + the nickblah/lua image; skips cleanly without podman.
+// Needs podman or docker + the nickblah/lua image; skips cleanly with neither.
 
 import std.spec
 import bldr
 import container
-import container(image_ref, command)
+import container(image_ref, command, engine)
 import std.string
 import std.os
 import std.file
@@ -24,11 +24,15 @@ import std.file
 main() {
     fw = spec.init()
 
-    pchk, _ = os.exec("command -v podman >/dev/null 2>&1 && echo y || echo n")
+    // The first engine that answers: podman, else docker (OrbStack or Docker
+    // Desktop on a Mac whose podman machine is stopped). A podman binary with
+    // no reachable VM is not an engine; it used to fail this test, not skip it.
+    eng_raw, _ = os.exec("if podman info >/dev/null 2>&1; then echo podman; elif docker info >/dev/null 2>&1; then echo docker; fi")
+    eng = string.trim(eng_raw)
 
     spec.describe(fw, "container.run/lua e2e") {
         spec.it("container.run captures Lua pid-1 stdout") callback {
-            if spec.skip_all_if(fw, string.equals(string.trim(pchk), "y") == 0, "container.run/lua e2e skipped — podman not available") == 1 {
+            if spec.skip_all_if(fw, string.length(eng) == 0, "container.run/lua e2e skipped — no podman or docker engine answers") == 1 {
                 return
             }
 
@@ -39,6 +43,7 @@ main() {
             bldr.build(s, "m_container_lua") {
                 out = container.run() {
                     image_ref("docker.io/nickblah/lua:5.4-alpine")
+                    engine(eng)
                     command("lua -e 'print(\"hello-from-container-lua\")'")
                 }
             }

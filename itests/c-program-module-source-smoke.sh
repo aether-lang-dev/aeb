@@ -63,8 +63,8 @@ cat > "$APP/shim/module.ae" <<EOF
 @source("shim.c")
 @c_include("shim_k.h")
 @link("-L$APP/lib -lshimk")
-extern shim_answer() -> int
-answer() -> int { return shim_answer() }
+@extern("shim_answer") answer_raw() -> int
+answer() -> int { return answer_raw() }
 EOF
 cat > "$APP/half.ae" <<'EOF'
 import shim
@@ -91,7 +91,16 @@ PROBE="$WORK/probe"; mkdir -p "$PROBE"
 cp -R "$APP/shim" "$APP/half.ae" "$PROBE/"
 AETHERC="${AETHERC:-$(dirname "$(command -v "$AETHER")")/aetherc}"
 [ -x "$AETHERC" ] || AETHERC=aetherc
-if ! ( cd "$PROBE" && "$AETHERC" --emit=lib --with=extern half.ae out.c >/dev/null 2>&1 && grep -q '^// aether-include:' out.c && grep -q '^// aether-source:' out.c ); then
+# A probe that does not COMPILE is a broken fixture, not an old toolchain:
+# fail and show why (an E0305 on the fixture hid this test behind a SKIP).
+if ! ( cd "$PROBE" && "$AETHERC" --emit=lib --with=extern half.ae out.c > probe.log 2>&1 ); then
+  echo "  FAIL: the probe fixture does not compile:"
+  sed 's/^/    /' "$PROBE/probe.log" | head -8
+  echo
+  echo "c-program-module-source-smoke: 1 assertion(s) FAILED"
+  exit 1
+fi
+if ! ( cd "$PROBE" && grep -q '^// aether-include:' out.c && grep -q '^// aether-source:' out.c ); then
   echo "  SKIP: this toolchain does not emit '// aether-include:'/'// aether-source:'"
   echo
   echo "c-program-module-source-smoke: SKIPPED (toolchain too old)"

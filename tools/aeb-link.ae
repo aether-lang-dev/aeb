@@ -580,6 +580,20 @@ _aether_link_libs_link(c_path: string, seen: string) {
             tok = string.substring(toks, 0, sp)
             toks = string.trim(string.substring(toks, sp + 1, string.length(toks)))
         } else { toks = "" }
+        // `-framework X` is one flag in two tokens: dedup the pair, or a
+        // second @link framework would lose its `-framework` and leave a bare
+        // name on the link line (Aether 0.1007.0 fixed the same in ae).
+        if string.equals(tok, "-framework") == 1 || string.equals(tok, "-weak_framework") == 1 {
+            if string.length(toks) > 0 {
+                sp2 = string.index_of(toks, " ")
+                nxt = toks
+                if sp2 >= 0 {
+                    nxt = string.substring(toks, 0, sp2)
+                    toks = string.trim(string.substring(toks, sp2 + 1, string.length(toks)))
+                } else { toks = "" }
+                tok = string.concat(tok, string.concat(" ", nxt))
+            }
+        }
         if string.length(tok) > 0 {
             if _link_managed_link(tok) == 0 {
                 probe = string.concat(" ", string.concat(tok, " "))

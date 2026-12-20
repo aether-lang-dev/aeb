@@ -154,6 +154,12 @@ jobs:
       # not emit `// aether-include:`.
       - name: c.program module @source smoke
         run: itests/c-program-module-source-smoke.sh
+      # A module's @cflags and @pkg_config (Aether 0.1007.0) reach its @source
+      # on aeb's manual link and in c.program, a missing required package fails
+      # by name, define() reaches aetherc, and the orchestrator keeps
+      # `-framework` pairs whole. SKIPs on an ae that predates the headers.
+      - name: module @cflags / @pkg_config smoke
+        run: itests/module-build-flags-smoke.sh
       # aether.program's link cache key follows the import closure through every
       # root aetherc searches — lib() dirs (incl. a symlinked sibling checkout,
       # the `aether-ui -> ../aether-ui` shape) and transitive imports — so an

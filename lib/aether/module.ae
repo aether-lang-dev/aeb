@@ -329,6 +329,36 @@ target(_ctx: ptr, triple: string) {
     _e1 = map.put(_ctx, "target", triple)
 }
 
+// define(name) — declare a build symbol for this program, as `ae build -D
+// NAME` does: aetherc keeps `when defined(NAME)` regions and arms, and a
+// module's @cflags inside them (aether-ui's -DAETHER_UI_WITH_DRIVER, for
+// one) reach the C compile. Every path takes it: the manual aetherc and
+// regen compiles, and the `ae build` shell-out, local or in a container.
+// Repeatable; part of the link cache key.
+define(_ctx: ptr, name: string) {
+    if map.has(_ctx, "define") == 0 {
+        _e1 = map.put(_ctx, "define", list.new())
+    }
+    names, _ = map.get(_ctx, "define")
+    _e2 = list.add(names, name)
+}
+
+// _define_flags(builder_map) — " -D NAME" for each define(), in order, or "".
+_define_flags(builder_map: ptr) {
+    if builder_map == null { return "" }
+    if map.has(builder_map, "define") == 0 { return "" }
+    names, _ = map.get(builder_map, "define")
+    out = ""
+    n = list.size(names)
+    i = 0
+    while i < n {
+        d, _ = list.get_string(names, i)
+        i = i + 1
+        if string.length(d) > 0 { out = string.concat(out, string.concat(" -D ", d)) }
+    }
+    return out
+}
+
 // include_dir(dir) — add a `-I` include directory for the gcc compile
 // of this program's C inputs (extra_source files, and the entry's
 // generated .c). Relative paths resolve against source_dir at link
@@ -1242,6 +1272,8 @@ _cache_key_for_aether_link(builder_map: ptr, source_dir: string, src_path: strin
     }
 
     // Toolchain layout + platform flag.
+    // define() symbols change what aetherc emits.
+    list.add(parts, string.concat("defines:", _define_flags(builder_map)))
     list.add(parts, string.concat("lib-dir:", lib_dir))
     list.add(parts, string.concat("dup-flag:", dup_flag))
 
@@ -1741,7 +1773,7 @@ _shell_out_ae_build(ctx: ptr, builder_map: ptr, src_path: string, bin_path: stri
         // NB: lib_flags carry host paths; inside the container they're rewritten
         // root/… → /work/… so the SDK lib resolves at the bind-mounted location.
         wlibs = _rewrite_under_root(lib_flags, root, "/work")
-        args = "build${cov_flag}${tgt_flag}${emit_flags} ${wsrc} -o ${wbin}${wlibs}"
+        args = "build${cov_flag}${tgt_flag}${_define_flags(builder_map)}${emit_flags} ${wsrc} -o ${wbin}${wlibs}"
         cmd = _ae_build_cmd_delegated(args, root, container_image, wsrcdir)
         rc = bldr._sh(cmd)
         if rc != 0 {
@@ -1762,7 +1794,7 @@ _shell_out_ae_build(ctx: ptr, builder_map: ptr, src_path: string, bin_path: stri
     // first target to actually need this was hosttinygo (link_flags = "-lffi"
     // for the libffi-using tinygo bridge); the other bridges had empty tomls.
     // (source_dir read at the top of this fn.)
-    cmd = "cd ${source_dir} && ${ae_bin} build${cov_flag}${tgt_flag}${emit_flags} ${src_path} -o ${bin_path}${lib_flags}"
+    cmd = "cd ${source_dir} && ${ae_bin} build${cov_flag}${tgt_flag}${_define_flags(builder_map)}${emit_flags} ${src_path} -o ${bin_path}${lib_flags}"
     rc = bldr._sh(cmd)
     if rc != 0 {
         println("${mod_dir}: ae build failed")
@@ -1978,7 +2010,13 @@ aether_link_cmd(opts: ptr) {
     // link), just discovered from the header rather than named by extra_source().
     source_str = ""
     if map.has(opts, "source_str") == 1 { source_str, _ = map.get_string(opts, "source_str") }
-    return "${_link_cc()} ${opt_flags} -pipe -w${cov_flag}${inc_flags} ${c_path}${extras_str}${source_str} -L${lib_dir}${contrib_L} -laether ${extra_link} ${rpath_link}${aether_link}${user_flags}${gc_flag} -o ${bin_path} -pthread -lm${sysdeps} ${dup_flag}"
+    // The modules' @cflags/@pkg_config --cflags and --libs (leading-space
+    // runs, or ""), resolved by the caller; see _aether_module_flags.
+    module_cflags = ""
+    if map.has(opts, "module_cflags") == 1 { module_cflags, _ = map.get_string(opts, "module_cflags") }
+    module_libs = ""
+    if map.has(opts, "module_libs") == 1 { module_libs, _ = map.get_string(opts, "module_libs") }
+    return "${_link_cc()} ${opt_flags} -pipe -w${cov_flag}${inc_flags}${module_cflags} ${c_path}${extras_str}${source_str} -L${lib_dir}${contrib_L} -laether ${extra_link} ${rpath_link}${aether_link}${module_libs}${user_flags}${gc_flag} -o ${bin_path} -pthread -lm${sysdeps} ${dup_flag}"
 }
 
 // Decide whether a regen entry needs aetherc work, given the .ae and
@@ -2592,7 +2630,7 @@ _run_regen_pass(builder_map: ptr, source_dir: string, target_dir: string, aether
             if string.length(with_csv) == 0 {
                 with_csv = _union_caps(_closure_caps(ae_abs, cap_roots, share_root), node_caps)
             }
-            cmd = aetherc_emit_lib_cmd(aetherc, ae_abs, c_abs, with_csv, node_lib_flags)
+            cmd = aetherc_emit_lib_cmd(aetherc, ae_abs, c_abs, with_csv, string.concat(node_lib_flags, _define_flags(builder_map)))
             rc = bldr._sh(cmd)
             if rc != 0 {
                 println("${mod_dir}: aetherc --emit=lib failed for ${rel}")
@@ -2943,7 +2981,7 @@ _compile_and_link(ctx: ptr, builder_map: ptr, src_path: string, bin_path: string
     // repo subdir other than its source dir / root (e.g. aevg/apps/* importing
     // vg/* from aevg/). See asks/aether-program-per-node-lib-search-path.md.
     lib_flag = string.concat(lib_flag, _node_lib_flags(builder_map, source_dir))
-    ac_cmd = "${aetherc}${lib_flag} ${src_path} ${c_path}"
+    ac_cmd = "${aetherc}${lib_flag}${_define_flags(builder_map)} ${src_path} ${c_path}"
     rc = bldr._sh(ac_cmd)
     if rc != 0 {
         println("${mod_dir}: aetherc failed")
@@ -3113,8 +3151,25 @@ _compile_and_link(ctx: ptr, builder_map: ptr, src_path: string, bin_path: string
     // Objective-C @source files compile apart from the link, without the ARC
     // flag an aether-ui program passes it (see _aether_sources_link_str_objc_apart).
     _objc_dir = path.join(bldr._get(ctx, "target_dir"), "aether_source_objc")
+    // The modules' @cflags and @pkg_config (Aether 0.1007.0), resolved here:
+    // the C flags go on the compile of the generated C and of every @source
+    // file, the .m ones compiled apart included (aether-ui's -fobjc-arc); the
+    // libs go on the link after the @link ones. A required package pkg-config
+    // cannot find fails the build by name, as `ae build` does.
+    mod_cflags, mod_libs, mod_err = bldr._aether_module_flags(c_path)
+    if string.length(mod_err) > 0 {
+        println("${mod_dir}: ${mod_err}")
+        bldr.fail(ctx, mod_err)
+        return 1
+    }
+    mod_cflags_sp = ""
+    if string.length(mod_cflags) > 0 { mod_cflags_sp = string.concat(" ", mod_cflags) }
+    _eo14m = map.put(opts, "module_cflags", mod_cflags_sp)
+    mod_libs_sp = ""
+    if string.length(mod_libs) > 0 { mod_libs_sp = string.concat(" ", mod_libs) }
+    _eo14l = map.put(opts, "module_libs", mod_libs_sp)
     _eo14 = map.put(opts, "source_str",
-        bldr._aether_sources_link_str_objc_apart(_src_tus, source_dir, _objc_dir, "-O2 -pipe -w${inc_flags}"))
+        bldr._aether_sources_link_str_objc_apart(_src_tus, source_dir, _objc_dir, "-O2 -pipe -w${inc_flags}${mod_cflags_sp}"))
     gcc_cmd = aether_link_cmd(opts)
     // Capture gcc stderr to a per-module file so a link failure can
     // be mined for `undefined reference` symbols (Option B in

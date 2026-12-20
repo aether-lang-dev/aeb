@@ -1273,6 +1273,141 @@ _aether_sources_link_str_objc_apart(c_paths: ptr, base_dir: string, obj_dir: str
     return out
 }
 
+// _module_flag_headers(raw) — PURE: the module build flags a generated C
+// file's leading comment block declares (Aether 0.1007.0): returns
+// (cflags, required, optional), where cflags joins every
+// `// aether-cflags:` line, required every `// aether-pkg-config:` line's
+// packages, and optional holds one `// aether-pkg-config-optional:` payload
+// a line ("<packages> [-D<NAME>]"). All "" when the program declares none.
+// The block ends at the first line that is not a `//` comment, as ae.c's
+// module_build_flags reads it. Tested in tests/test_module_build_flags.ae.
+_module_flag_headers(raw: string) {
+    cflags = ""
+    required = ""
+    optional = ""
+    rest = raw
+    while string.length(rest) > 0 {
+        nl = string.index_of(rest, "\n")
+        line = rest
+        if nl >= 0 {
+            line = string.substring(rest, 0, nl)
+            rest = string.substring(rest, nl + 1, string.length(rest))
+        } else {
+            rest = ""
+        }
+        line = string.trim(line)
+        if string.starts_with(line, "//") == 0 { return cflags, required, optional }
+        k_opt = "// aether-pkg-config-optional:"
+        k_req = "// aether-pkg-config:"
+        k_cf = "// aether-cflags:"
+        if string.starts_with(line, k_opt) == 1 {
+            v = string.trim(string.substring(line, string.length(k_opt), string.length(line)))
+            if string.length(v) > 0 { optional = string.concat(optional, string.concat(v, "\n")) }
+        } else if string.starts_with(line, k_req) == 1 {
+            v = string.trim(string.substring(line, string.length(k_req), string.length(line)))
+            if string.length(v) > 0 { required = _join_sp(required, v) }
+        } else if string.starts_with(line, k_cf) == 1 {
+            v = string.trim(string.substring(line, string.length(k_cf), string.length(line)))
+            if string.length(v) > 0 { cflags = _join_sp(cflags, v) }
+        }
+    }
+    return cflags, required, optional
+}
+
+_join_sp(a: string, b: string) {
+    if string.length(b) == 0 { return a }
+    if string.length(a) == 0 { return b }
+    return string.concat(a, string.concat(" ", b))
+}
+
+// _pkg_config_bin() — $PKG_CONFIG when set (a cross build's own), else
+// pkg-config, as ae.c chooses it.
+_pkg_config_bin() {
+    p = os.getenv("PKG_CONFIG")
+    if string.length(p) > 0 { return p }
+    return "pkg-config"
+}
+
+// _pkg_config_has(pkgs) — 1 when pkg-config finds every package in `pkgs`.
+_pkg_config_has(pkgs: string) {
+    out, _ = _sh_capture("${_pkg_config_bin()} --exists ${pkgs} 2>/dev/null && echo aeb-pkg-yes")
+    if string.contains(out, "aeb-pkg-yes") == 1 { return 1 }
+    return 0
+}
+
+// _pkg_config_query(what, pkgs) — `pkg-config --cflags|--libs <pkgs>`, trimmed
+// to one line.
+_pkg_config_query(what: string, pkgs: string) {
+    out, _ = _sh_capture("${_pkg_config_bin()} ${what} ${pkgs} 2>/dev/null")
+    return string.trim(string.replace_all(string.replace_all(out, "\r", ""), "\n", " "))
+}
+
+// _aether_module_flags(c_path) — the C flags and link flags the modules of a
+// program declare with @cflags and @pkg_config (Aether 0.1007.0), read from
+// the generated C's header lines and resolved with pkg-config HERE, not as a
+// `$(pkg-config ...)` string for a shell aeb does not control (cmd.exe on
+// MSYS2 cannot run one; see _resolve_sysdeps). Returns (cflags, libs, err):
+// err names a required package pkg-config cannot find, as `ae build` does.
+// An optional package adds its flags, and its -D<NAME>, only when found.
+// `ae build` (the shell-out path) does all of this itself; aeb's manual gcc
+// path bypasses it, so it reads the header here, like aether-link and
+// aether-source.
+_aether_module_flags(c_path: string) {
+    if string.length(c_path) == 0 { return "", "", "" }
+    if file.exists(c_path) == 0 { return "", "", "" }
+    raw, rerr = io.read_file(c_path)
+    if string.length(rerr) > 0 { return "", "", "" }
+    cflags, required, optional = _module_flag_headers(raw)
+    libs = ""
+    if string.length(required) > 0 {
+        rest = required
+        while string.length(rest) > 0 {
+            sp = string.index_of(rest, " ")
+            pkg = rest
+            if sp >= 0 {
+                pkg = string.substring(rest, 0, sp)
+                rest = string.trim(string.substring(rest, sp + 1, string.length(rest)))
+            } else {
+                rest = ""
+            }
+            if string.length(pkg) > 0 {
+                if _pkg_config_has(pkg) == 0 {
+                    return "", "", "@pkg_config: ${_pkg_config_bin()} finds no package '${pkg}', which a module this program imports requires. Install its development files, or add the directory of its ${pkg}.pc to PKG_CONFIG_PATH."
+                }
+            }
+        }
+        cflags = _join_sp(cflags, _pkg_config_query("--cflags", required))
+        libs = _join_sp(libs, _pkg_config_query("--libs", required))
+    }
+    rest = optional
+    while string.length(rest) > 0 {
+        nl = string.index_of(rest, "\n")
+        line = rest
+        if nl >= 0 {
+            line = string.substring(rest, 0, nl)
+            rest = string.substring(rest, nl + 1, string.length(rest))
+        } else {
+            rest = ""
+        }
+        pkgs = line
+        def = ""
+        di = string.index_of(line, " -D")
+        if di >= 0 {
+            pkgs = string.substring(line, 0, di)
+            def = string.trim(string.substring(line, di + 1, string.length(line)))
+        }
+        pkgs = string.trim(pkgs)
+        if string.length(pkgs) > 0 {
+            if _pkg_config_has(pkgs) == 1 {
+                cflags = _join_sp(cflags, _pkg_config_query("--cflags", pkgs))
+                libs = _join_sp(libs, _pkg_config_query("--libs", pkgs))
+                cflags = _join_sp(cflags, def)
+            }
+        }
+    }
+    return cflags, libs, ""
+}
+
 // _contrib_lib_dir_flag(lib_dir) — ` -L<lib_dir>/contrib` when that dir exists,
 // else "". The dev-layout path make-contrib veneers install to; aether's own
 // link resolves it (PR #1555), so aeb's manual gcc line adds it too so a module

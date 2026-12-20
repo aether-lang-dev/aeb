@@ -727,12 +727,17 @@ _build_tool_binary(source_dir: string, target_dir: string, mod_dir: string,
         // The C the modules of their import closures ship (@source) and
         // the libraries they declared (@link), as `ae build` takes them.
         tinc = _c_tus_includes(tool_gens)
+        tmcf, tmlibs, tmerr = _c_module_flags(tool_gens)
+        if string.length(tmerr) > 0 {
+            println("${mod_dir}: ${tmerr}")
+            return 1
+        }
         shipped, es = _c_compile_shipped(tool_gens, source_dir, path.join(target_dir, "tool_shipped"),
-            compiler, "${cflags}${ainc}${tinc}", "${ainc}${tinc}")
+            compiler, "${cflags}${ainc}${tinc}${tmcf}", "${ainc}${tinc}${tmcf}")
         if es != 0 { return es }
         ae_objs = string.concat(ae_objs, shipped)
         dup = bldr._dup_symbol_link_flag()
-        aether_link = " -L${ldir} -laether -lpthread -lm ${dup}${_c_shipped_links(tool_gens, ldir)}"
+        aether_link = " -L${ldir} -laether -lpthread -lm ${dup}${_c_shipped_links(tool_gens, ldir)}${tmlibs}"
     }
 
     link = "${compiler} ${own_objs}${ae_objs} ${link_flags}${aether_link} -o ${bin_path}"
@@ -949,6 +954,7 @@ builder program(): int {
         pi = pi + 1
         _pg = list.add(prev_gens, path.join(path.join(target_dir, "gen"), string.concat(_gen_stem(pae), "_gen.c")))
     }
+    base_n = list.size(change_set)
     prev_shipped = _c_shipped_sources(prev_gens, source_dir)
     psn = list.size(prev_shipped)
     psi = 0
@@ -958,11 +964,15 @@ builder program(): int {
         _ps = list.add(change_set, psrc)
     }
     // A dependency's objects are inputs too, by content.
+    dep_list = list.new()
     dop = string.split(string.trim(dep_objs), " ")
     dpi = 0
     while dpi < string.array_size(dop) {
         dpo = string.trim(string.array_get(dop, dpi))
-        if string.length(dpo) > 0 { _dpa = list.add(change_set, dpo) }
+        if string.length(dpo) > 0 {
+            _dpa = list.add(change_set, dpo)
+            _dpl = list.add(dep_list, dpo)
+        }
         dpi = dpi + 1
     }
     string.array_free(dop)
@@ -1063,8 +1073,14 @@ builder program(): int {
         // The C the modules of their import closures ship (@source) and
         // the libraries they declared (@link), as `ae build` takes them.
         pinc = _c_tus_includes(gens)
+        pmcf, pmlibs, pmerr = _c_module_flags(gens)
+        if string.length(pmerr) > 0 {
+            println("${mod_dir}: ${pmerr}")
+            bldr.fail(ctx, pmerr)
+            return 1
+        }
         shipped, es = _c_compile_shipped(gens, source_dir, path.join(target_dir, "shipped"),
-            compiler, "${cflags}${ae_inc}${pinc}", "${ae_inc}${pinc}")
+            compiler, "${cflags}${ae_inc}${pinc}${pmcf}", "${ae_inc}${pinc}${pmcf}")
         if es != 0 {
             bldr.fail(ctx, "C compile of a module's @source failed")
             return es
@@ -1073,7 +1089,7 @@ builder program(): int {
         // See _build_tool_binary: multi-file Aether builds need the
         // dup-symbol linker flag.
         dup = bldr._dup_symbol_link_flag()
-        aether_link = " -L${lib_dir} -laether -lpthread -lm ${dup}${_c_shipped_links(gens, lib_dir)}"
+        aether_link = " -L${lib_dir} -laether -lpthread -lm ${dup}${_c_shipped_links(gens, lib_dir)}${pmlibs}"
     }
 
     // A dependency module's c.aether_objects may have published
@@ -1108,6 +1124,37 @@ builder program(): int {
     // any test runner can locate this binary without knowing it was
     // c.program that built it.
     bldr._write_artifact(ctx, "program_binary", out_path)
+    // The key above named the shipped C as the LAST build's generated C
+    // listed it; on a cold build there was none, so it named none, and the
+    // next unchanged run saw a different key and relinked. Record the key of
+    // the inputs as this build left them: the same set, with the shipped C
+    // the generated C now names.
+    if cn > 0 {
+        now_set = list.new()
+        bi = 0
+        while bi < base_n {
+            be, _ = list.get_string(change_set, bi)
+            bi = bi + 1
+            _nb = list.add(now_set, be)
+        }
+        now_shipped = _c_shipped_sources(prev_gens, source_dir)
+        nsi = 0
+        while nsi < list.size(now_shipped) {
+            nsrc, _ = list.get(now_shipped, nsi)
+            nsi = nsi + 1
+            _ns = list.add(now_set, nsrc)
+        }
+        ndi = 0
+        while ndi < list.size(dep_list) {
+            nd, _ = list.get_string(dep_list, ndi)
+            ndi = ndi + 1
+            _nd = list.add(now_set, nd)
+        }
+        now_cmd = "cd ${source_dir} && ${compiler} ${cflags}${inc_flags}\nlink ${link_flags} -o ${out_path}\n${_aetherc_env(_builder)}${_aetherc_bin(_builder)}${_with_flag(_builder)}\n${_c_lines(now_set)}"
+        now_in = _c_inputs(now_set)
+        _c_add_toolchain(_builder, now_in)
+        ukey, uok = bldr._uptodate_key(ctx, step_name, now_cmd, now_in)
+    }
     return bldr._uptodate_record(ctx, step_name, ukey, uok, uouts)
 }
 
@@ -1395,10 +1442,10 @@ _c_shipped_sources(gen_cs: ptr, source_dir: string) {
 // each @source file of these TUs (see _c_shipped_sources) to an object with
 // `flags` (the flags the generated C itself compiles with), and return the
 // objects as a leading-space-prefixed run plus the first failing exit code
-// (0 when all compiled). An Objective-C file compiles with the compiler's
-// defaults and the include flags only, never the caller's cflags: `ae build`
-// adds no ARC flag to @source files, and macae's are written for manual
-// retain/release (see bldr._aether_sources_link_str_objc_apart).
+// (0 when all compiled). An Objective-C file compiles with the include flags
+// and the modules' own @cflags only, never the caller's cflags: a module that
+// needs ARC says so with @cflags("-fobjc-arc") (aether-ui does), and macae's
+// files compile with ARC and without.
 _c_compile_shipped(gen_cs: ptr, source_dir: string, obj_dir: string,
     compiler: string, flags: string, objc_flags: string) -> (string, int) {
     objs = ""
@@ -1424,6 +1471,35 @@ _c_compile_shipped(gen_cs: ptr, source_dir: string, obj_dir: string,
         }
     }
     return objs, rc
+}
+
+// _c_module_flags(gen_cs) — the modules' @cflags and @pkg_config (Aether
+// 0.1007.0) for these TUs, resolved by bldr._aether_module_flags: returns
+// (cflags, libs, err), each flag run leading-space-prefixed or "". The
+// cflags go on the compile of every @source file, Objective-C included
+// (aether-ui's -fobjc-arc), the libs on the link. A TU repeating another's
+// answer (one import closure, several TUs) adds nothing.
+_c_module_flags(gen_cs: ptr) -> (string, string, string) {
+    cflags = ""
+    libs = ""
+    seen = map.new()
+    n = list.size(gen_cs)
+    i = 0
+    while i < n {
+        g, _ = list.get_string(gen_cs, i)
+        i = i + 1
+        cf, lf, err = bldr._aether_module_flags(g)
+        if string.length(err) > 0 { return "", "", err }
+        key = string.concat(cf, string.concat("|", lf))
+        if string.length(key) > 1 {
+            if map.has(seen, key) == 0 {
+                _sk = map.put(seen, key, "1")
+                if string.length(cf) > 0 { cflags = string.concat(cflags, string.concat(" ", cf)) }
+                if string.length(lf) > 0 { libs = string.concat(libs, string.concat(" ", lf)) }
+            }
+        }
+    }
+    return cflags, libs, ""
 }
 
 // _c_shipped_links(gen_cs, lib_dir) — the `-l` flags the modules of these

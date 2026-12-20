@@ -1,0 +1,118 @@
+// Tests for the module build flags Aether 0.1007.0 writes at the top of the
+// generated C (`@cflags`, `@pkg_config`, optional packages with a define),
+// which aeb's manual gcc path reads and resolves itself, as `ae build` does
+// (tools/ae.c module_build_flags), and for define(), which hands -D to
+// aetherc and `ae build`.
+//   bldr._module_flag_headers(raw)     — PURE header parser
+//   bldr._aether_module_flags(c_path)  — read + resolve through pkg-config
+//   aether._define_flags(builder_map)  — " -D NAME" per define()
+import std.spec
+import std.string
+import std.io
+import std.os
+import std.list
+import std.map
+import std.path
+
+import bldr(_sh_capture, _module_flag_headers, _aether_module_flags)
+import aether(_define_flags)
+
+_mktempdir() {
+    raw, _err = _sh_capture("mktemp -d")
+    return string.trim(raw)
+}
+
+_write_c(dir_path: string, name: string, header: string) {
+    p = path.join(dir_path, name)
+    _w = io.write_file(p, string.concat(header, "\nint main(void){return 0;}\n"))
+    return p
+}
+
+// A fake pkg-config: knows "have-a" and "have-b" (and nothing else), and
+// prints flags naming the packages it was asked about, so a test can see
+// which ones reached the command line.
+_fake_pkg_config(d: string) {
+    p = path.join(d, "fake-pkg-config")
+    script = "#!/bin/sh\nmode=$1; shift\nfor x in \"$@\"; do case $x in have-a|have-b) ;; *) exit 1;; esac; done\ncase $mode in\n--exists) exit 0;;\n--cflags) for x in \"$@\"; do printf ' -I/inc/%s' \"$x\"; done; echo;;\n--libs) for x in \"$@\"; do printf ' -l%s' \"$x\"; done; echo;;\nesac\n"
+    _w = io.write_file(p, script)
+    _c, _e = _sh_capture("chmod +x ${p}")
+    return p
+}
+
+main() {
+    fw = spec.init()
+
+    spec.describe(fw, "_module_flag_headers (pure)") {
+        spec.it("collects cflags, required and optional lines") callback {
+            raw = "// aether-link: -lm\n// aether-cflags: -fobjc-arc -DX\n// aether-cflags: -DY\n// aether-pkg-config: gtk4 epoxy\n// aether-pkg-config-optional: libnotify -DAEUI_HAVE_LIBNOTIFY\n// aether-pkg-config-optional: foo\n#include <x.h>\n"
+            cf, req, opt = _module_flag_headers(raw)
+            spec.assert_str_eq(cf, "-fobjc-arc -DX -DY", "cflags joined")
+            spec.assert_str_eq(req, "gtk4 epoxy", "required packages")
+            spec.assert_str_eq(opt, "libnotify -DAEUI_HAVE_LIBNOTIFY\nfoo\n", "one optional a line")
+        }
+        spec.it("stops at the first non-comment line") callback {
+            cf, req, opt = _module_flag_headers("// aether-link: -lm\nint x;\n// aether-cflags: -DLATE\n")
+            spec.assert_str_eq(cf, "", "a line after the block is not a header")
+            spec.assert_str_eq(req, "", "no packages")
+            spec.assert_str_eq(opt, "", "no optional")
+        }
+        spec.it("does not read the optional marker as a required one") callback {
+            cf, req, opt = _module_flag_headers("// aether-pkg-config-optional: zed\n")
+            spec.assert_str_eq(req, "", "optional is not required")
+            spec.assert_str_eq(opt, "zed\n", "optional kept")
+        }
+    }
+
+    d = _mktempdir()
+    fake = _fake_pkg_config(d)
+
+    spec.describe(fw, "_aether_module_flags (resolves through PKG_CONFIG)") {
+        spec.it("adds required packages' cflags and libs") callback {
+            os.setenv("PKG_CONFIG", fake)
+            c = _write_c(d, "req.c", "// aether-cflags: -fobjc-arc\n// aether-pkg-config: have-a have-b")
+            cf, libs, err = _aether_module_flags(c)
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_str_eq(cf, "-fobjc-arc -I/inc/have-a -I/inc/have-b", "module cflags then pkg cflags")
+            spec.assert_str_eq(libs, "-lhave-a -lhave-b", "pkg libs")
+        }
+        spec.it("fails by name on a missing required package") callback {
+            os.setenv("PKG_CONFIG", fake)
+            c = _write_c(d, "miss.c", "// aether-pkg-config: have-a no-such-pkg")
+            _cf, _libs, err = _aether_module_flags(c)
+            spec.assert_true(string.contains(err, "'no-such-pkg'") == 1, "names the missing package")
+        }
+        spec.it("an optional package adds its flags and define only when found") callback {
+            os.setenv("PKG_CONFIG", fake)
+            c = _write_c(d, "opt.c", "// aether-pkg-config-optional: have-b -DHAVE_B\n// aether-pkg-config-optional: absent -DHAVE_ABSENT")
+            cf, libs, err = _aether_module_flags(c)
+            spec.assert_str_eq(err, "", "a missing optional is not an error")
+            spec.assert_str_eq(cf, "-I/inc/have-b -DHAVE_B", "found: flags and define")
+            spec.assert_str_eq(libs, "-lhave-b", "found: libs")
+            spec.assert_true(string.contains(cf, "HAVE_ABSENT") == 0, "absent: no define")
+        }
+        spec.it("is empty for a program that declares none") callback {
+            c = _write_c(d, "none.c", "// aether-link: -lm")
+            cf, libs, err = _aether_module_flags(c)
+            spec.assert_str_eq(cf, "", "no cflags")
+            spec.assert_str_eq(libs, "", "no libs")
+            spec.assert_str_eq(err, "", "no error")
+        }
+    }
+
+    spec.describe(fw, "_define_flags") {
+        spec.it("gives -D per define(), in order") callback {
+            b = map.new()
+            names = list.new()
+            _a = list.add(names, "AETHER_UI_WITH_DRIVER")
+            _b = list.add(names, "OTHER")
+            _p = map.put(b, "define", names)
+            spec.assert_str_eq(_define_flags(b), " -D AETHER_UI_WITH_DRIVER -D OTHER", "both, in order")
+        }
+        spec.it("is empty without define()") callback {
+            spec.assert_str_eq(_define_flags(map.new()), "", "nothing")
+        }
+    }
+
+    _r, _e = _sh_capture("rm -rf ${d}")
+    return spec.run_summary(fw)
+}
