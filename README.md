@@ -243,7 +243,7 @@ java/components/vowelbase/.build.ae
 aeb is written in Aether, so it needs the [Aether toolchain](https://github.com/aether-lang-dev/aether)
 (`ae`) first.
 
-Release builds and bootstrap downloads use Aether **0.985.0** (`AETHER_FETCH`).
+Release builds and bootstrap downloads use Aether **0.1007.0** (`AETHER_FETCH`).
 The minimum supported version is **0.967.0** (`AETHER_PIN`); a newer
 installed toolchain is accepted, and an explicit `AETHER=/path/to/ae` selects
 the toolchain to use.
