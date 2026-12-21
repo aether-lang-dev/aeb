@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A module's `@cflags` stay on its own `@source` files (Aether
+  0.1010.0).** The compiler now says which module's flags each `@source`
+  file takes (`// aether-source-flags:`), and aeb's manual `aether.program`
+  link and `c.program` compile every such file apart with its own
+  module's flags only, as `ae build` does: aether-ui's `-fobjc-arc` no
+  longer reaches macae's Objective-C, and one module's `-D` no longer
+  reaches another's C. On an older Aether, which writes no such lines,
+  every `@source` file still takes every module's flags.
+
+- **An `ae` run from an Aether checkout's `build/`** no longer puts every
+  directory of the checkout on the `-I` list (about 1900 flags), which
+  failed every `c.program` compile of generated C on Linux with
+  "Argument list too long"; only its `runtime/` and `std/` go on it.
+
 ## v0.354 (2026-12-20)
 
 Release builds and bootstrap downloads fetch Aether 0.1007.0 (`AETHER_FETCH`); the floor is still 0.967.0 (`AETHER_PIN`).

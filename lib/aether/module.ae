@@ -3168,8 +3168,30 @@ _compile_and_link(ctx: ptr, builder_map: ptr, src_path: string, bin_path: string
     mod_libs_sp = ""
     if string.length(mod_libs) > 0 { mod_libs_sp = string.concat(" ", mod_libs) }
     _eo14l = map.put(opts, "module_libs", mod_libs_sp)
-    _eo14 = map.put(opts, "source_str",
-        bldr._aether_sources_link_str_objc_apart(_src_tus, source_dir, _objc_dir, "-O2 -pipe -w${inc_flags}${mod_cflags_sp}"))
+    // Aether 0.1010.0 says which module's flags each @source file takes
+    // (`// aether-source-flags:`): then every one compiles apart with its own
+    // module's flags only, so one module's -fobjc-arc or -D never reaches
+    // another's files. An older Aether says nothing, and every source takes
+    // every module's flags, as before.
+    src_flags, src_flag_lines, src_flag_err = bldr._aether_source_flags(_src_tus, source_dir)
+    if string.length(src_flag_err) > 0 {
+        println("${mod_dir}: ${src_flag_err}")
+        bldr.fail(ctx, src_flag_err)
+        return 1
+    }
+    if src_flag_lines > 0 {
+        // The optimisation aether_link_cmd gives the generated C (-O0 -g under
+        // AEB_COVERAGE), so the sources compile as they did inside the link.
+        opt_flags_for_sources = "-O2"
+        if string.length(coverage) > 0 { opt_flags_for_sources = "-O0 -g" }
+        _eo14 = map.put(opts, "source_str",
+            bldr._aether_sources_link_str_scoped(_src_tus, source_dir,
+                path.join(bldr._get(ctx, "target_dir"), "aether_source_objs"),
+                _link_cc(), "${opt_flags_for_sources} -pipe -w${inc_flags}", src_flags))
+    } else {
+        _eo14 = map.put(opts, "source_str",
+            bldr._aether_sources_link_str_objc_apart(_src_tus, source_dir, _objc_dir, "-O2 -pipe -w${inc_flags}${mod_cflags_sp}"))
+    }
     gcc_cmd = aether_link_cmd(opts)
     // Capture gcc stderr to a per-module file so a link failure can
     // be mined for `undefined reference` symbols (Option B in

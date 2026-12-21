@@ -733,7 +733,7 @@ _build_tool_binary(source_dir: string, target_dir: string, mod_dir: string,
             return 1
         }
         shipped, es = _c_compile_shipped(tool_gens, source_dir, path.join(target_dir, "tool_shipped"),
-            compiler, "${cflags}${ainc}${tinc}${tmcf}", "${ainc}${tinc}${tmcf}")
+            compiler, "${cflags}${ainc}${tinc}", "${ainc}${tinc}", tmcf)
         if es != 0 { return es }
         ae_objs = string.concat(ae_objs, shipped)
         dup = bldr._dup_symbol_link_flag()
@@ -1080,7 +1080,7 @@ builder program(): int {
             return 1
         }
         shipped, es = _c_compile_shipped(gens, source_dir, path.join(target_dir, "shipped"),
-            compiler, "${cflags}${ae_inc}${pinc}${pmcf}", "${ae_inc}${pinc}${pmcf}")
+            compiler, "${cflags}${ae_inc}${pinc}", "${ae_inc}${pinc}", pmcf)
         if es != 0 {
             bldr.fail(ctx, "C compile of a module's @source failed")
             return es
@@ -1443,14 +1443,23 @@ _c_shipped_sources(gen_cs: ptr, source_dir: string) {
 // `flags` (the flags the generated C itself compiles with), and return the
 // objects as a leading-space-prefixed run plus the first failing exit code
 // (0 when all compiled). An Objective-C file compiles with the include flags
-// and the modules' own @cflags only, never the caller's cflags: a module that
-// needs ARC says so with @cflags("-fobjc-arc") (aether-ui does), and macae's
-// files compile with ARC and without.
+// and module flags only, never the caller's cflags: a module that needs ARC
+// says so with @cflags("-fobjc-arc") (aether-ui does). The module flags are
+// the file's own module's when the compiler names them, else mod_cflags.
 _c_compile_shipped(gen_cs: ptr, source_dir: string, obj_dir: string,
-    compiler: string, flags: string, objc_flags: string) -> (string, int) {
+    compiler: string, flags: string, objc_flags: string, mod_cflags: string) -> (string, int) {
     objs = ""
     rc = 0
     srcs = _c_shipped_sources(gen_cs, source_dir)
+    // Aether 0.1010.0 names each @source file's own module flags
+    // (`// aether-source-flags:`); then a file takes those and no other
+    // module's. An older Aether names none, and every file takes mod_cflags,
+    // every module's flags, as before.
+    own_flags, own_lines, own_err = bldr._aether_source_flags(gen_cs, source_dir)
+    if string.length(own_err) > 0 {
+        println(own_err)
+        return "", 1
+    }
     n = list.size(srcs)
     if n > 0 { bldr._mkdirs(obj_dir) }
     i = 0
@@ -1462,6 +1471,11 @@ _c_compile_shipped(gen_cs: ptr, source_dir: string, obj_dir: string,
             obj = path.join(obj_dir, string.concat(string.replace_all(string.replace_all(string.replace_all(s, "/", "_"), "\\", "_"), " ", "_"), ".o"))
             f = flags
             if string.ends_with(s, ".m") == 1 { f = objc_flags }
+            if own_lines > 0 {
+                f = string.concat(f, bldr._source_own_flags(own_flags, s))
+            } else {
+                f = string.concat(f, mod_cflags)
+            }
             ec = bldr._sh("${compiler} ${f} -c -o \"${obj}\" \"${s}\"")
             if ec != 0 {
                 println("C compile of @source ${s} failed")

@@ -5,6 +5,8 @@
 // aetherc and `ae build`.
 //   bldr._module_flag_headers(raw)     — PURE header parser
 //   bldr._aether_module_flags(c_path)  — read + resolve through pkg-config
+//   bldr._source_flags_line(line)      — PURE `// aether-source-flags:` parser
+//   bldr._aether_source_flags(tus, dir) — each @source file's own flags
 //   aether._define_flags(builder_map)  — " -D NAME" per define()
 import std.spec
 import std.string
@@ -14,7 +16,7 @@ import std.list
 import std.map
 import std.path
 
-import bldr(_sh_capture, _module_flag_headers, _aether_module_flags)
+import bldr(_sh_capture, _module_flag_headers, _aether_module_flags, _source_flags_line, _aether_source_flags, _source_own_flags)
 import aether(_define_flags)
 
 _mktempdir() {
@@ -96,6 +98,59 @@ main() {
             spec.assert_str_eq(cf, "", "no cflags")
             spec.assert_str_eq(libs, "", "no libs")
             spec.assert_str_eq(err, "", "no error")
+        }
+    }
+
+    spec.describe(fw, "_source_flags_line (pure)") {
+        spec.it("splits path, cflags, required and optional on tabs") callback {
+            p, cf, req, opt = _source_flags_line("// aether-source-flags: /a b/ui.m\t-fobjc-arc -DX\tgtk4 epoxy\tlibnotify -DN;foo")
+            spec.assert_str_eq(p, "/a b/ui.m", "a path with a space survives")
+            spec.assert_str_eq(cf, "-fobjc-arc -DX", "cflags")
+            spec.assert_str_eq(req, "gtk4 epoxy", "required")
+            spec.assert_str_eq(opt, "libnotify -DN;foo", "optional")
+        }
+        spec.it("takes empty fields") callback {
+            p, cf, req, opt = _source_flags_line("// aether-source-flags: m.c\t\tgtk4\t")
+            spec.assert_str_eq(p, "m.c", "path")
+            spec.assert_str_eq(cf, "", "no cflags")
+            spec.assert_str_eq(req, "gtk4", "required")
+            spec.assert_str_eq(opt, "", "no optional")
+        }
+        spec.it("is not the plain aether-source line") callback {
+            p, _cf, _req, _opt = _source_flags_line("// aether-source: m.c")
+            spec.assert_str_eq(p, "", "not this header")
+        }
+    }
+
+    spec.describe(fw, "_aether_source_flags (each @source file's own module's)") {
+        spec.it("maps each file to its own flags, resolved") callback {
+            os.setenv("PKG_CONFIG", fake)
+            c = _write_c(d, "sf.c", "// aether-source: a.c\n// aether-source: b.c\n// aether-source-flags: a.c\t-DA_ONLY\thave-a\thave-b -DHB;absent -DNO")
+            _wa = io.write_file(path.join(d, "a.c"), "int a;\n")
+            _wb = io.write_file(path.join(d, "b.c"), "int b;\n")
+            tus = list.new()
+            _t = list.add(tus, c)
+            fl, n, err = _aether_source_flags(tus, d)
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_true(n == 1, "one line read")
+            spec.assert_str_eq(_source_own_flags(fl, path.join(d, "a.c")), " -DA_ONLY -I/inc/have-a -I/inc/have-b -DHB", "a.c: its own module's, optional found")
+            spec.assert_str_eq(_source_own_flags(fl, path.join(d, "b.c")), "", "b.c: none of a's")
+        }
+        spec.it("counts no lines from an older compiler's header") callback {
+            c = _write_c(d, "old.c", "// aether-source: a.c\n// aether-cflags: -DA_ONLY")
+            tus = list.new()
+            _t = list.add(tus, c)
+            _fl, n, err = _aether_source_flags(tus, d)
+            spec.assert_true(n == 0, "no lines: the caller keeps the old behaviour")
+            spec.assert_str_eq(err, "", "no error")
+        }
+        spec.it("fails by name on a missing required package") callback {
+            os.setenv("PKG_CONFIG", fake)
+            c = _write_c(d, "sfmiss.c", "// aether-source-flags: a.c\t\tno-such-pkg\t")
+            tus = list.new()
+            _t = list.add(tus, c)
+            _fl, _n, err = _aether_source_flags(tus, d)
+            spec.assert_true(string.contains(err, "'no-such-pkg'") == 1, "names the package")
         }
     }
 

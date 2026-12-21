@@ -1342,22 +1342,46 @@ _pkg_config_query(what: string, pkgs: string) {
     return string.trim(string.replace_all(string.replace_all(out, "\r", ""), "\n", " "))
 }
 
-// _aether_module_flags(c_path) — the C flags and link flags the modules of a
-// program declare with @cflags and @pkg_config (Aether 0.1007.0), read from
-// the generated C's header lines and resolved with pkg-config HERE, not as a
-// `$(pkg-config ...)` string for a shell aeb does not control (cmd.exe on
-// MSYS2 cannot run one; see _resolve_sysdeps). Returns (cflags, libs, err):
-// err names a required package pkg-config cannot find, as `ae build` does.
-// An optional package adds its flags, and its -D<NAME>, only when found.
-// `ae build` (the shell-out path) does all of this itself; aeb's manual gcc
-// path bypasses it, so it reads the header here, like aether-link and
-// aether-source.
-_aether_module_flags(c_path: string) {
-    if string.length(c_path) == 0 { return "", "", "" }
-    if file.exists(c_path) == 0 { return "", "", "" }
-    raw, rerr = io.read_file(c_path)
-    if string.length(rerr) > 0 { return "", "", "" }
-    cflags, required, optional = _module_flag_headers(raw)
+// _source_flags_line(line) — PURE: one `// aether-source-flags:` header line
+// (Aether 0.1010.0) split into (path, cflags, required, optional): the
+// @source file, its own module's @cflags, its required @pkg_config packages,
+// and its optional ones as "<packages> [-D<NAME>]" joined with ';'. The
+// fields are tab-separated, so a path with spaces survives. path is "" when
+// the line is not that header.
+_source_flags_line(line: string) {
+    t = string.trim(line)
+    marker = "// aether-source-flags:"
+    if string.starts_with(t, marker) == 0 { return "", "", "", "" }
+    rest = string.substring(t, string.length(marker), string.length(t))
+    // One space follows the colon; the path itself runs to the first tab.
+    if string.starts_with(rest, " ") == 1 { rest = string.substring(rest, 1, string.length(rest)) }
+    fields = list.new()
+    while 1 == 1 {
+        tab = string.index_of(rest, "\t")
+        if tab < 0 {
+            _fa = list.add(fields, rest)
+            break
+        }
+        _fb = list.add(fields, string.substring(rest, 0, tab))
+        rest = string.substring(rest, tab + 1, string.length(rest))
+    }
+    n = list.size(fields)
+    p, _ = list.get_string(fields, 0)
+    cf = ""
+    req = ""
+    opt = ""
+    if n > 1 { cf, _ = list.get_string(fields, 1) }
+    if n > 2 { req, _ = list.get_string(fields, 2) }
+    if n > 3 { opt, _ = list.get_string(fields, 3) }
+    return string.trim(p), string.trim(cf), string.trim(req), string.trim(opt)
+}
+
+// _resolve_pkg_flags(cflags, required, optional, opt_sep) — cflags plus what
+// pkg-config gives for the packages: (cflags, libs, err). Every required
+// package must be found (err names the first that is not); an optional
+// entry ("<packages> [-D<NAME>]", entries separated by opt_sep) adds its
+// flags, and its -D<NAME>, only when pkg-config finds all its packages.
+_resolve_pkg_flags(cflags: string, required: string, optional: string, opt_sep: string) {
     libs = ""
     if string.length(required) > 0 {
         rest = required
@@ -1379,33 +1403,160 @@ _aether_module_flags(c_path: string) {
         cflags = _join_sp(cflags, _pkg_config_query("--cflags", required))
         libs = _join_sp(libs, _pkg_config_query("--libs", required))
     }
-    rest = optional
-    while string.length(rest) > 0 {
-        nl = string.index_of(rest, "\n")
-        line = rest
+    orest = optional
+    while string.length(orest) > 0 {
+        nl = string.index_of(orest, opt_sep)
+        entry = orest
         if nl >= 0 {
-            line = string.substring(rest, 0, nl)
-            rest = string.substring(rest, nl + 1, string.length(rest))
+            entry = string.substring(orest, 0, nl)
+            orest = string.substring(orest, nl + string.length(opt_sep), string.length(orest))
         } else {
-            rest = ""
+            orest = ""
         }
-        pkgs = line
-        def = ""
-        di = string.index_of(line, " -D")
-        if di >= 0 {
-            pkgs = string.substring(line, 0, di)
-            def = string.trim(string.substring(line, di + 1, string.length(line)))
-        }
-        pkgs = string.trim(pkgs)
-        if string.length(pkgs) > 0 {
-            if _pkg_config_has(pkgs) == 1 {
-                cflags = _join_sp(cflags, _pkg_config_query("--cflags", pkgs))
-                libs = _join_sp(libs, _pkg_config_query("--libs", pkgs))
-                cflags = _join_sp(cflags, def)
+        entry = string.trim(entry)
+        if string.length(entry) > 0 {
+            pkgs = entry
+            def = ""
+            di = string.index_of(entry, " -D")
+            if di >= 0 {
+                pkgs = string.trim(string.substring(entry, 0, di))
+                def = string.trim(string.substring(entry, di + 1, string.length(entry)))
+            }
+            if string.length(pkgs) > 0 {
+                if _pkg_config_has(pkgs) == 1 {
+                    cflags = _join_sp(cflags, _pkg_config_query("--cflags", pkgs))
+                    cflags = _join_sp(cflags, def)
+                    libs = _join_sp(libs, _pkg_config_query("--libs", pkgs))
+                }
             }
         }
     }
     return cflags, libs, ""
+}
+
+// _aether_source_flags(c_paths, base_dir) — every `// aether-source-flags:`
+// line of these TUs (Aether 0.1010.0): the flags each @source file of a
+// flag-declaring module compiles with, its own module's and no other's.
+// Returns (flags, count, err): flags maps each source's canonical path (see
+// _canonical_source_path; relative paths anchor to base_dir, as
+// _accumulate_aether_sources does) to its resolved C flags; count is how
+// many lines were read. count > 0 means this compiler scopes module flags,
+// so a @source file with no line compiles with no module flags at all; 0
+// means an older Aether (or no flag-declaring module ships C), and the
+// caller keeps giving every source every module's flags. err names a
+// required package pkg-config cannot find.
+_aether_source_flags(c_paths: ptr, base_dir: string) {
+    flags = map.new()
+    count = 0
+    n = list.size(c_paths)
+    i = 0
+    while i < n {
+        cp, _ = list.get_string(c_paths, i)
+        i = i + 1
+        if string.length(cp) > 0 {
+            if file.exists(cp) == 1 {
+                raw, rerr = io.read_file(cp)
+                if string.length(rerr) == 0 {
+                    rest = raw
+                    while string.length(rest) > 0 {
+                        nl = string.index_of(rest, "\n")
+                        line = rest
+                        if nl >= 0 {
+                            line = string.substring(rest, 0, nl)
+                            rest = string.substring(rest, nl + 1, string.length(rest))
+                        } else {
+                            rest = ""
+                        }
+                        if string.starts_with(string.trim(line), "//") == 0 {
+                            rest = ""
+                        } else {
+                            sp, scf, sreq, sopt = _source_flags_line(line)
+                            if string.length(sp) > 0 {
+                                count = count + 1
+                                resolved = sp
+                                if _is_abs_path_bldr(sp) == 0 {
+                                    if string.length(base_dir) > 0 { resolved = path.join(base_dir, sp) }
+                                }
+                                key = _canonical_source_path(resolved)
+                                if map.has(flags, key) == 0 {
+                                    rcf, _rl, rerr2 = _resolve_pkg_flags(scf, sreq, sopt, ";")
+                                    if string.length(rerr2) > 0 { return flags, count, rerr2 }
+                                    _fp = map.put(flags, key, rcf)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return flags, count, ""
+}
+
+// _source_own_flags(flags, src) — the flags _aether_source_flags recorded for
+// the @source file `src` (already resolved), leading-space-prefixed, or "".
+_source_own_flags(flags: ptr, src: string) {
+    key = _canonical_source_path(src)
+    if map.has(flags, key) == 0 { return "" }
+    f, _ = map.get_string(flags, key)
+    if string.length(f) == 0 { return "" }
+    return string.concat(" ", f)
+}
+
+// _aether_sources_link_str_scoped(c_paths, base_dir, obj_dir, cc, base_flags,
+// flags) — for a MANUAL link under an Aether that scopes module flags
+// (_aether_source_flags counted lines): compile every @source file of these
+// TUs apart, with base_flags plus its own module's flags only, and return the
+// objects as a leading-space-prefixed quoted run. A failed compile leaves the
+// source in the run, so the link fails with the compiler's own errors.
+_aether_sources_link_str_scoped(c_paths: ptr, base_dir: string, obj_dir: string,
+    cc: string, base_flags: string, flags: ptr) {
+    sources = list.new()
+    seen = map.new()
+    n = list.size(c_paths)
+    i = 0
+    while i < n {
+        cp, _ = list.get_string(c_paths, i)
+        i = i + 1
+        _accumulate_aether_sources(sources, seen, cp, base_dir)
+    }
+    out = ""
+    ns = list.size(sources)
+    if ns > 0 { _mk = fs.mkdir_p(obj_dir) }
+    j = 0
+    while j < ns {
+        s, _ = list.get_string(sources, j)
+        j = j + 1
+        obj = string.concat(obj_dir, string.concat("/", string.concat(string.replace_all(string.replace_all(string.replace_all(s, "/", "_"), "\\", "_"), " ", "_"), ".o")))
+        own = _source_own_flags(flags, s)
+        rc = os.system("${cc} -c ${base_flags}${own} -o \"${obj}\" \"${s}\"")
+        if rc == 0 {
+            out = string.concat(out, string.concat(" \"", string.concat(obj, "\"")))
+        } else {
+            println("aeb: compiling @source ${s} failed (rc ${rc})")
+            out = string.concat(out, string.concat(" \"", string.concat(s, "\"")))
+        }
+    }
+    return out
+}
+
+// _aether_module_flags(c_path) — the C flags and link flags the modules of a
+// program declare with @cflags and @pkg_config (Aether 0.1007.0), read from
+// the generated C's header lines and resolved with pkg-config HERE, not as a
+// `$(pkg-config ...)` string for a shell aeb does not control (cmd.exe on
+// MSYS2 cannot run one; see _resolve_sysdeps). Returns (cflags, libs, err):
+// err names a required package pkg-config cannot find, as `ae build` does.
+// An optional package adds its flags, and its -D<NAME>, only when found.
+// `ae build` (the shell-out path) does all of this itself; aeb's manual gcc
+// path bypasses it, so it reads the header here, like aether-link and
+// aether-source.
+_aether_module_flags(c_path: string) {
+    if string.length(c_path) == 0 { return "", "", "" }
+    if file.exists(c_path) == 0 { return "", "", "" }
+    raw, rerr = io.read_file(c_path)
+    if string.length(rerr) > 0 { return "", "", "" }
+    cflags, required, optional = _module_flag_headers(raw)
+    return _resolve_pkg_flags(cflags, required, optional, "\n")
 }
 
 // _contrib_lib_dir_flag(lib_dir) — ` -L<lib_dir>/contrib` when that dir exists,

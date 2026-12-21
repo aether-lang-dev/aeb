@@ -26,6 +26,9 @@
 #   5. FRAMEWORKS   — (macOS) a build file importing a module that @links two
 #                     frameworks links through aeb's orchestrator: the second
 #                     `-framework` survives the dedup.
+#   6. SCOPE        — (Aether >= 0.1010.0, `// aether-source-flags:`) one
+#                     module's @cflags reach its own @source files and no
+#                     other module's, on the manual path and under c.program.
 #
 # Usage: AEB=/path/to/aeb AETHER=/path/to/ae ./itests/module-build-flags-smoke.sh
 # Exit code: 0 if every assertion passed (or skipped); 1 otherwise.
@@ -208,6 +211,59 @@ EOF
   fi
 else
   echo "  SKIP: -framework pairs (not macOS)"
+fi
+
+# --- 6. SCOPE: a module's flags stay on its own @source files (Aether
+# 0.1010.0 names each file's own flags in `// aether-source-flags:`).
+SC="$WORK/scope"; mkdir -p "$SC/othermod"
+cp -R "$APP/flagmod" "$SC/"
+cat > "$SC/othermod/other.c" <<'EOF'
+#ifdef MOD_FLAG
+#error "flagmod's @cflags reached another module's @source"
+#endif
+int other_answer(void) { return 1; }
+EOF
+cat > "$SC/othermod/module.ae" <<'EOF'
+@source("other.c")
+extern other_answer() -> int
+one() -> int { return other_answer() }
+EOF
+cat > "$SC/main.ae" <<'EOF'
+import flagmod
+import othermod
+import std.string
+main() { println(string.from_int(flagmod.answer() + othermod.one())) }
+EOF
+if ! ( cd "$SC" && "$AETHERC" main.ae probe.c >/dev/null 2>&1 && grep -q '^// aether-source-flags:' probe.c ); then
+  echo "  SKIP: this ae does not emit '// aether-source-flags:' (needs Aether >= 0.1010.0)"
+else
+  rm -f "$SC/probe.c"
+  cp "$APP/.build.ae" "$SC/.build.ae"
+  OUT="$( cd "$SC" && "$AEB" .build.ae 2>&1 )"
+  BIN="$(find_bin "$SC/target" prog)"
+  if [ -n "$BIN" ] && [ "$("$BIN" 2>/dev/null)" = "43" ]; then
+    pass "manual path: a module's @cflags reach its own @source only"
+  else
+    fail "manual path: another module's @source got flagmod's @cflags (expected 43)"
+    echo "$OUT" | grep -E 'error|FAIL' | head -4 | sed 's/^/    /'
+  fi
+  SCC="$WORK/scopec"; mkdir -p "$SCC"
+  cp -R "$SC/flagmod" "$SC/othermod" "$CP/main.c" "$SCC/"
+  cat > "$SCC/half.ae" <<'EOF'
+import flagmod
+import othermod
+import std.string
+report() { println(string.from_int(flagmod.answer() + othermod.one())) }
+EOF
+  cp "$CP/.build.ae" "$SCC/.build.ae"
+  OUT="$( cd "$SCC" && "$AEB" .build.ae 2>&1 )"
+  BIN="$(find_bin "$SCC/target" prog)"
+  if [ -n "$BIN" ] && [ "$("$BIN" 2>/dev/null)" = "43" ]; then
+    pass "c.program: a module's @cflags reach its own @source only"
+  else
+    fail "c.program: another module's @source got flagmod's @cflags (expected 43)"
+    echo "$OUT" | grep -E 'error|FAIL' | head -4 | sed 's/^/    /'
+  fi
 fi
 
 echo
