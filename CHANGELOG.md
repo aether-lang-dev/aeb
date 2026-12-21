@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Release builds and bootstrap downloads fetch Aether 0.1010.0 (`AETHER_FETCH`); the floor is still 0.967.0 (`AETHER_PIN`).
+
 ### Fixed
 
 - **A module's `@cflags` stay on its own `@source` files (Aether
