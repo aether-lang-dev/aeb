@@ -235,6 +235,13 @@ main() {
             _write(hdr, "#define K 2\n")
             k3, _e3 = _cache_key_for_aether_link(b, tdir, src, "/lib/aether", "", "")
             spec.assert_false(string.equals(k2, k3), "invalidation: header beside the @source C edited -> different key")
+            sib = path.join(tdir, "backend/server.c")
+            _write(sib, "static int s = 1;\n")
+            k3b, _e3b = _cache_key_for_aether_link(b, tdir, src, "/lib/aether", "", "")
+            _write(sib, "static int s = 2;\n")
+            k3c, _e3c = _cache_key_for_aether_link(b, tdir, src, "/lib/aether", "", "")
+            spec.assert_false(string.equals(k3b, k3c), "invalidation: a .c #included by the @source C (beside it) edited -> different key")
+            k3 = k3c
             _write(path.join(tdir, "shim/gone.c"), "\n")
             k4, _e4 = _cache_key_for_aether_link(b, tdir, src, "/lib/aether", "", "")
             spec.assert_false(string.equals(k3, k4), "invalidation: an absent @source file appearing -> different key")

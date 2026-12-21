@@ -10,7 +10,9 @@
   `@source`, so editing only aether-ui's `backend/aether_ui_macos.m` got a
   cache hit and the old binary back, even after `rm -rf target/`. Each
   `@source` file named by the program or any module it imports is now in
-  the key, with the `*.h` files beside it.
+  the key, with every C-family file beside it (`.h`, `.c`, `.m`, `.cpp`
+  and the like): headers it includes, and `.c` files it `#include`s, as
+  aether-ui's `aether_ui_control.c` does with `aether_ui_test_server.c`.
 - **A header in the program's directory no longer empties the runtime `-I`
   list** on the manual `aether.program` path. The header sweep's unquoted
   `-name *.h` was globbed by the shell into the one header there, so gcc

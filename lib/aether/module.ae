@@ -980,6 +980,21 @@ _source_directive_paths(content: string) {
     return out
 }
 
+// _source_sibling_exts() — the suffixes hashed beside an @source file.
+_source_sibling_exts() {
+    out = list.new()
+    list.add(out, ".h")
+    list.add(out, ".hh")
+    list.add(out, ".hpp")
+    list.add(out, ".inc")
+    list.add(out, ".c")
+    list.add(out, ".cc")
+    list.add(out, ".cpp")
+    list.add(out, ".m")
+    list.add(out, ".mm")
+    return out
+}
+
 // _add_module_source_key_parts(parts, ae_files) — fold the C (or Objective-C)
 // each .ae in `ae_files` ships through `@source`, and the headers beside it,
 // into the cache key `parts`. Without this, editing only aether-ui's
@@ -987,8 +1002,12 @@ _source_directive_paths(content: string) {
 // handed back the old binary, even after `rm -rf target/` (2026-12-21).
 // A named file that does not exist is keyed as absent (a per-platform file of
 // another platform; a missing one on this platform fails the compile anyway).
-// Headers are the `*.h` directly in each @source file's directory, hashed
-// best-effort like include_dir's. Returns "" or the first hashing error.
+// Beside each @source file, every C-family file in its directory is hashed
+// too (best-effort, like include_dir's): the headers it includes, and .c
+// files it #includes. aether-ui's aether_ui_control.c includes
+// aether_ui_test_server.c or aether_ui_no_control.c, neither an @source.
+// Over-including costs a rebuild; following #include lines would miss
+// a macro-chosen one. Returns "" or the first hashing error.
 _add_module_source_key_parts(parts: ptr, ae_files: ptr) {
     seen = map.new()
     hdr_dirs = map.new()
@@ -1021,20 +1040,27 @@ _add_module_source_key_parts(parts: ptr, ae_files: ptr) {
                         hck = _canonical_path(hd)
                         if map.has(hdr_dirs, hck) == 0 {
                             _h = map.put(hdr_dirs, hck, "1")
-                            hm, _ge = fs.glob(string.concat(hd, "/*.h"))
-                            if hm != null {
-                                hc = dir_list_count(hm)
-                                hi = 0
-                                while hi < hc {
-                                    hf = dir_list_get(hm, hi)
-                                    hi = hi + 1
-                                    hh, hhe = cache.hash_file(hf)
-                                    if string.length(hhe) == 0 {
-                                        list.add(parts, string.concat("atsource-h:", string.concat(hf, "")))
-                                        list.add(parts, string.concat("atsource-h-hash:", hh))
+                            exts = _source_sibling_exts()
+                            nx = list.size(exts)
+                            xi = 0
+                            while xi < nx {
+                                xe, _ = list.get_string(exts, xi)
+                                xi = xi + 1
+                                hm, _ge = fs.glob(string.concat(hd, string.concat("/*", xe)))
+                                if hm != null {
+                                    hc = dir_list_count(hm)
+                                    hi = 0
+                                    while hi < hc {
+                                        hf = dir_list_get(hm, hi)
+                                        hi = hi + 1
+                                        hh, hhe = cache.hash_file(hf)
+                                        if string.length(hhe) == 0 {
+                                            list.add(parts, string.concat("atsource-sib:", string.concat(hf, "")))
+                                            list.add(parts, string.concat("atsource-sib-hash:", hh))
+                                        }
                                     }
+                                    dir_list_free(hm)
                                 }
-                                dir_list_free(hm)
                             }
                         }
                     } else {

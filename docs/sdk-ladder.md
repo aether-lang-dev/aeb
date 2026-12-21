@@ -180,16 +180,16 @@ Grammar: aether.program, aether.program_test, aether.driver_test, aether.csrc, a
 
 | sdk | rung | grade | evidence | tool string | grammar entry |
 |---|---|---|---|---|---|
-| aether | compile | delegated | lib/aether/module.ae:1918 | `${ae_bin} build` | aether.program (default shell-out) |
-| aether | compile | aeb | lib/aether/module.ae:3105 | `${aetherc}` | aether.program (manual aetherc+gcc path) |
-| aether | compile | aeb | lib/aether/module.ae:2140 | `${_link_cc()}` | aether.program (manual link) |
-| aether | compile | aeb | lib/aether/module.ae:2016 | `${aetherc} --emit=lib` | aether regen (manual path) |
-| aether | test | aeb | lib/aether/module.ae:4055 | `test_run_cmd` | aether.program_test |
-| aether | package | aeb | lib/aether/module.ae:4014 | `cache.hash_file` | aether.emit_binary_package |
-| aether | coverage | delegated | lib/aether/module.ae:1843 | `AEB_COVERAGE` | aether.program (ae build --coverage) |
-| aether | incremental | delegated | lib/aether/module.ae:1918 | `${ae_bin} build` | aether.program (default shell-out) |
-| aether | cache | yes | lib/aether/module.ae:3026 | `cache.available` | aether.program (manual path) |
-| aether | cache | yes | lib/aether/module.ae:3355 | `cache.put` | aether.program (manual path) |
+| aether | compile | delegated | lib/aether/module.ae:1944 | `${ae_bin} build` | aether.program (default shell-out) |
+| aether | compile | aeb | lib/aether/module.ae:3131 | `${aetherc}` | aether.program (manual aetherc+gcc path) |
+| aether | compile | aeb | lib/aether/module.ae:2166 | `${_link_cc()}` | aether.program (manual link) |
+| aether | compile | aeb | lib/aether/module.ae:2042 | `${aetherc} --emit=lib` | aether regen (manual path) |
+| aether | test | aeb | lib/aether/module.ae:4081 | `test_run_cmd` | aether.program_test |
+| aether | package | aeb | lib/aether/module.ae:4040 | `cache.hash_file` | aether.emit_binary_package |
+| aether | coverage | delegated | lib/aether/module.ae:1869 | `AEB_COVERAGE` | aether.program (ae build --coverage) |
+| aether | incremental | delegated | lib/aether/module.ae:1944 | `${ae_bin} build` | aether.program (default shell-out) |
+| aether | cache | yes | lib/aether/module.ae:3052 | `cache.available` | aether.program (manual path) |
+| aether | cache | yes | lib/aether/module.ae:3381 | `cache.put` | aether.program (manual path) |
 
 ### angular
 
