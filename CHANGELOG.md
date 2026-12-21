@@ -13,7 +13,10 @@ Release builds and bootstrap downloads fetch Aether 0.1010.0 (`AETHER_FETCH`); t
   module's flags only, as `ae build` does: aether-ui's `-fobjc-arc` no
   longer reaches macae's Objective-C, and one module's `-D` no longer
   reaches another's C. On an older Aether, which writes no such lines,
-  every `@source` file still takes every module's flags.
+  every `@source` file still takes every module's flags. The program's own
+  `link_flag()` flags still reach every `@source` file, as they did when
+  those compiled inside the link command (aether-ui's driver is switched on
+  with `link_flag("-DAETHER_UI_WITH_DRIVER")`).
 
 - **An `ae` run from an Aether checkout's `build/`** no longer puts every
   directory of the checkout on the `-I` list (about 1900 flags), which

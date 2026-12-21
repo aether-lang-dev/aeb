@@ -28,7 +28,9 @@
 #                     `-framework` survives the dedup.
 #   6. SCOPE        — (Aether >= 0.1010.0, `// aether-source-flags:`) one
 #                     module's @cflags reach its own @source files and no
-#                     other module's, on the manual path and under c.program.
+#                     other module's, on the manual path and under c.program;
+#                     the program's own link_flag("-D...") still reaches every
+#                     @source file (aether-ui's driver is switched on so).
 #
 # Usage: AEB=/path/to/aeb AETHER=/path/to/ae ./itests/module-build-flags-smoke.sh
 # Exit code: 0 if every assertion passed (or skipped); 1 otherwise.
@@ -245,6 +247,29 @@ else
     pass "manual path: a module's @cflags reach its own @source only"
   else
     fail "manual path: another module's @source got flagmod's @cflags (expected 43)"
+    echo "$OUT" | grep -E 'error|FAIL' | head -4 | sed 's/^/    /'
+  fi
+  # The program's own link_flag("-D...") reaches every @source file, scoped
+  # or not, as it did when they compiled inside the link command.
+  SU="$WORK/scopeuser"; mkdir -p "$SU"
+  cp -R "$SC/flagmod" "$SC/othermod" "$SC/main.ae" "$SU/"
+  cat >> "$SU/othermod/other.c" <<'EOF'
+#ifndef FROM_LINK_FLAG
+#error "the program's link_flag -D did not reach a module's @source"
+#endif
+EOF
+  cat > "$SU/.build.ae" <<'EOF'
+import bldr
+import aether
+import aether (source, output, link_flag)
+aeb(cap) { bldr.build() { aether.program() { source("main.ae") output("prog") link_flag("-lm") link_flag("-DFROM_LINK_FLAG") } } }
+EOF
+  OUT="$( cd "$SU" && "$AEB" .build.ae 2>&1 )"
+  BIN="$(find_bin "$SU/target" prog)"
+  if [ -n "$BIN" ] && [ "$("$BIN" 2>/dev/null)" = "43" ]; then
+    pass "manual path: the program's link_flag -D still reaches every @source"
+  else
+    fail "manual path: the program's link_flag -D did not reach a module's @source"
     echo "$OUT" | grep -E 'error|FAIL' | head -4 | sed 's/^/    /'
   fi
   SCC="$WORK/scopec"; mkdir -p "$SCC"

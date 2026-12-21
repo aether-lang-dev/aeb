@@ -3182,12 +3182,18 @@ _compile_and_link(ctx: ptr, builder_map: ptr, src_path: string, bin_path: string
     if src_flag_lines > 0 {
         // The optimisation aether_link_cmd gives the generated C (-O0 -g under
         // AEB_COVERAGE), so the sources compile as they did inside the link.
+        // The program's own link_flag() flags go on them too, as they did
+        // when the sources compiled inside the link command (and as `ae
+        // build` gives a project's cflags to @source files): aether-ui's
+        // ui_backend turns its driver on with link_flag("-DAETHER_UI_WITH_DRIVER"),
+        // which then never reached aether_ui_control.c. -w keeps a -l or
+        // -framework among them from warning on a compile-only call.
         opt_flags_for_sources = "-O2"
         if string.length(coverage) > 0 { opt_flags_for_sources = "-O0 -g" }
         _eo14 = map.put(opts, "source_str",
             bldr._aether_sources_link_str_scoped(_src_tus, source_dir,
                 path.join(bldr._get(ctx, "target_dir"), "aether_source_objs"),
-                _link_cc(), "${opt_flags_for_sources} -pipe -w${inc_flags}", src_flags))
+                _link_cc(), "${opt_flags_for_sources} -pipe -w${inc_flags}${user_flags}", src_flags))
     } else {
         _eo14 = map.put(opts, "source_str",
             bldr._aether_sources_link_str_objc_apart(_src_tus, source_dir, _objc_dir, "-O2 -pipe -w${inc_flags}${mod_cflags_sp}"))
