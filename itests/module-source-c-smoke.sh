@@ -18,6 +18,11 @@
 #   3. ORCH LINKS    — a build node importing the @source module builds through the
 #                      fan-out orchestrator link (_ae_build_all) with no undefined
 #                      symbols.
+#   2b. C EDITED     — editing ONLY the module's @source C (no .ae), then
+#                      `rm -rf target/`, rebuilds with the edit: aeb's content
+#                      cache must not hand back the old binary (aether-ui's
+#                      backend/aether_ui_macos.m did, 2026-12-21).
+#   2c. HEADER EDITED — the same for a header beside the @source C.
 #   4. NO WORKAROUND — the .build.ae contains no extra_source for the shipped C
 #                      (the whole point: the fix removes that need).
 #
@@ -45,12 +50,17 @@ fail() { echo "  FAIL: $1"; FAILURES=$((FAILURES + 1)); }
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 export AETHER_CACHE_DIR="$WORK/aecache"; mkdir -p "$AETHER_CACHE_DIR"
+export AEB_CACHE_DIR="$WORK/aebcache"; mkdir -p "$AEB_CACHE_DIR"
 
 # --- Fixture: a module shipping its own C via @source, a program importing it,
 #     and a .build.ae that does NOT restate the C (no extra_source).
 APP="$WORK/app"; mkdir -p "$APP"
+cat > "$APP/shim_k.h" <<'EOF'
+#define SHIM_K 42
+EOF
 cat > "$APP/shim.c" <<'EOF'
-int shim_answer(void) { return 42; }
+#include "shim_k.h"
+int shim_answer(void) { return SHIM_K; }
 EOF
 cat > "$APP/shimmod.ae" <<'EOF'
 @source("shim.c")
@@ -76,7 +86,7 @@ EOF
 #     imports the module would already fail — but more directly, skip when the
 #     compiler predates the emitter. Detect by grepping a generated header.
 PROBE="$WORK/probe"; mkdir -p "$PROBE"
-cp "$APP/shim.c" "$APP/shimmod.ae" "$PROBE/"
+cp "$APP/shim.c" "$APP/shim_k.h" "$APP/shimmod.ae" "$PROBE/"
 cat > "$PROBE/p.ae" <<'EOF'
 import shimmod (answer)
 main() { let _ = answer() }
@@ -111,10 +121,37 @@ else
   fail "manual path: warm rebuild broke (expected 42)"
 fi
 
+# --- 2b. C EDITED: change only the @source C, wipe target/, rebuild.
+cat > "$APP/shim.c" <<'EOF'
+#include "shim_k.h"
+int shim_answer(void) { return SHIM_K + 1; }
+EOF
+rm -rf "$APP/target"
+( cd "$APP" && "$AEB" .build.ae >/dev/null 2>&1 )
+BIN="$(find_bin "$APP/target" prog)"
+GOT="$([ -n "$BIN" ] && "$BIN" 2>/dev/null)"
+if [ "$GOT" = "43" ]; then
+  pass "editing only the @source C rebuilds (43), not the cached old binary"
+else
+  fail "editing only the @source C: expected 43, got '${GOT}' (stale cache hit?)"
+fi
+
+# --- 2c. HEADER EDITED: change only the header beside it, wipe, rebuild.
+echo '#define SHIM_K 50' > "$APP/shim_k.h"
+rm -rf "$APP/target"
+( cd "$APP" && "$AEB" .build.ae >/dev/null 2>&1 )
+BIN="$(find_bin "$APP/target" prog)"
+GOT="$([ -n "$BIN" ] && "$BIN" 2>/dev/null)"
+if [ "$GOT" = "51" ]; then
+  pass "editing only the header beside the @source C rebuilds (51)"
+else
+  fail "editing only the header beside the @source C: expected 51, got '${GOT}' (stale cache hit?)"
+fi
+
 # --- 3. ORCH LINKS: a build NODE importing the @source module goes through the
 #     fan-out orchestrator link (_ae_build_all). No undefined symbols.
 NODE="$WORK/node"; mkdir -p "$NODE"
-cp "$APP/shim.c" "$APP/shimmod.ae" "$NODE/"
+cp "$APP/shim.c" "$APP/shim_k.h" "$APP/shimmod.ae" "$NODE/"
 cat > "$NODE/.probe.ae" <<'EOF'
 import bldr
 import shimmod (answer)

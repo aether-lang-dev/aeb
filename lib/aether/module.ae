@@ -942,6 +942,111 @@ _transitive_import_aes_ex(entry: string, roots: ptr, all_matches: int) {
     return found
 }
 
+// _source_directive_paths(content) — PURE: the paths named by the
+// `@source("file.c")` directives in one .ae file's text, in order, as written
+// (relative to that file's directory, or absolute). One directive per line, as
+// aether's grammar has it. A directive inside a `when ...` region is returned
+// whichever way the region falls: the key over-includes rather than guess.
+_source_directive_paths(content: string) {
+    out = list.new()
+    rest = content
+    line = ""
+    t = ""
+    after = ""
+    nl = 0
+    q1 = 0
+    q2 = 0
+    while string.length(rest) > 0 {
+        nl = string.index_of(rest, "\n")
+        if nl < 0 {
+            line = rest
+            rest = ""
+        } else {
+            line = string.substring(rest, 0, nl)
+            rest = string.substring(rest, nl + 1, string.length(rest))
+        }
+        t = string.trim(line)
+        if string.starts_with(t, "@source(") == 1 {
+            q1 = string.index_of(t, "\"")
+            if q1 >= 0 {
+                after = string.substring(t, q1 + 1, string.length(t))
+                q2 = string.index_of(after, "\"")
+                if q2 > 0 {
+                    _a = list.add(out, string.substring(after, 0, q2))
+                }
+            }
+        }
+    }
+    return out
+}
+
+// _add_module_source_key_parts(parts, ae_files) — fold the C (or Objective-C)
+// each .ae in `ae_files` ships through `@source`, and the headers beside it,
+// into the cache key `parts`. Without this, editing only aether-ui's
+// backend/aether_ui_macos.m left the key unchanged and the content cache
+// handed back the old binary, even after `rm -rf target/` (2026-12-21).
+// A named file that does not exist is keyed as absent (a per-platform file of
+// another platform; a missing one on this platform fails the compile anyway).
+// Headers are the `*.h` directly in each @source file's directory, hashed
+// best-effort like include_dir's. Returns "" or the first hashing error.
+_add_module_source_key_parts(parts: ptr, ae_files: ptr) {
+    seen = map.new()
+    hdr_dirs = map.new()
+    n = list.size(ae_files)
+    i = 0
+    f = ""
+    while i < n {
+        f, _ = list.get_string(ae_files, i)
+        i = i + 1
+        content, rerr = io.read_file(f)
+        if string.length(rerr) == 0 {
+            base = path.dirname(f)
+            dirs = _source_directive_paths(content)
+            nd = list.size(dirs)
+            j = 0
+            while j < nd {
+                p, _ = list.get_string(dirs, j)
+                j = j + 1
+                resolved = p
+                if _is_abs_path(p) == 0 { resolved = path.join(base, p) }
+                ck = _canonical_path(resolved)
+                if map.has(seen, ck) == 0 {
+                    _s = map.put(seen, ck, "1")
+                    if file.exists(resolved) == 1 {
+                        sh, she = cache.hash_file(resolved)
+                        if string.length(she) > 0 { return she }
+                        list.add(parts, string.concat("atsource:", resolved))
+                        list.add(parts, string.concat("atsource-hash:", sh))
+                        hd = path.dirname(resolved)
+                        hck = _canonical_path(hd)
+                        if map.has(hdr_dirs, hck) == 0 {
+                            _h = map.put(hdr_dirs, hck, "1")
+                            hm, _ge = fs.glob(string.concat(hd, "/*.h"))
+                            if hm != null {
+                                hc = dir_list_count(hm)
+                                hi = 0
+                                while hi < hc {
+                                    hf = dir_list_get(hm, hi)
+                                    hi = hi + 1
+                                    hh, hhe = cache.hash_file(hf)
+                                    if string.length(hhe) == 0 {
+                                        list.add(parts, string.concat("atsource-h:", string.concat(hf, "")))
+                                        list.add(parts, string.concat("atsource-h-hash:", hh))
+                                    }
+                                }
+                                dir_list_free(hm)
+                            }
+                        }
+                    } else {
+                        list.add(parts, string.concat("atsource-absent:", resolved))
+                    }
+                }
+            }
+        }
+    }
+    return ""
+}
+
 // _link_flag_lib_files(flags, source_dir) — resolve the archives/shared
 // objects a `-L<dir>` / `-l<name>` link_flag run actually points at, so
 // their CONTENT (not just the flag string) can be folded into the cache
@@ -1118,6 +1223,22 @@ _cache_key_for_aether_link(builder_map: ptr, source_dir: string, src_path: strin
         list.add(parts, string.concat("import:", impf))
         list.add(parts, string.concat("import-hash:", imph))
         iidx = iidx + 1
+    }
+
+    // The C each of those files (and the entry) ships through `@source`,
+    // with the headers beside it: aetherc compiles it into the program, so
+    // its bytes are an input as much as the .ae that names it.
+    src_aes = list.new()
+    list.add(src_aes, src_path)
+    iidx = 0
+    while iidx < nimp {
+        impf, _ = list.get_string(imps, iidx)
+        list.add(src_aes, impf)
+        iidx = iidx + 1
+    }
+    aserr = _add_module_source_key_parts(parts, src_aes)
+    if string.length(aserr) > 0 {
+        return "", aserr
     }
 
     // Extra sources (final post-regen list). Each entry: path + hash.
@@ -3069,7 +3190,11 @@ _compile_and_link(ctx: ptr, builder_map: ptr, src_path: string, bin_path: string
     inc_root = _resolve_aether_include(ae_dir)
     inc_flags = ""
     if string.length(inc_root) > 0 {
-        find_inc = "find ${inc_root} -type d -name .git -prune -o -type d -name build -prune -o -name *.h -print | sed -e s,/[^/]*$,, -e s,^,-I, | sort -u"
+        // `set -f` keeps `*.h` find's pattern: the shell runs in the
+        // program's dir, and a header there (shim_k.h) globbed it into
+        // `-name shim_k.h`, which emptied the whole -I block (aether_panic.h
+        // not found). aeb-link has had the same guard since 1abdb31.
+        find_inc = "set -f; find ${inc_root} -type d -name .git -prune -o -type d -name build -prune -o -name *.h -print | sed -e s,/[^/]*$,, -e s,^,-I, | sort -u"
         inc_raw, _ierr = bldr._sh_capture(find_inc)
         inc_flags = _flags_from_lines(inc_raw)
     }

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Editing a module's `@source` C rebuilds the program.** The
+  `aether.program` cache key (manual `aetherc` + gcc path) hashed every
+  imported `.ae` but not the C or Objective-C those modules ship through
+  `@source`, so editing only aether-ui's `backend/aether_ui_macos.m` got a
+  cache hit and the old binary back, even after `rm -rf target/`. Each
+  `@source` file named by the program or any module it imports is now in
+  the key, with the `*.h` files beside it.
+- **A header in the program's directory no longer empties the runtime `-I`
+  list** on the manual `aether.program` path. The header sweep's unquoted
+  `-name *.h` was globbed by the shell into the one header there, so gcc
+  could not find `aether_panic.h`. aeb-link had the same guard (`set -f`)
+  since 1abdb31 (2026-09-30); `lib/aether` now has it too.
+
 ## v0.355 (2026-12-21)
 
 Release builds and bootstrap downloads fetch Aether 0.1010.0 (`AETHER_FETCH`); the floor is still 0.967.0 (`AETHER_PIN`).
