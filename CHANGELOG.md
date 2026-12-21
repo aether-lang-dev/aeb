@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.355 (2026-12-21)
 
 Release builds and bootstrap downloads fetch Aether 0.1010.0 (`AETHER_FETCH`); the floor is still 0.967.0 (`AETHER_PIN`).
 
