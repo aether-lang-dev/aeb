@@ -2252,6 +2252,15 @@ _aether_include_flags(aether_dir: string, dev_root: string) {
     if string.length(inc_root) == 0 {
         return ""
     }
+    // An `ae` run from a checkout's build/ resolves to the checkout root (see
+    // _resolve_aether_include): -I only its runtime/ and std/, as above. A
+    // find over the whole checkout gave ~1900 -I flags (tests, benchmarks,
+    // contrib), and gcc on Linux, which hands cc1 its options in one
+    // environment string capped at 128 KiB, failed every c.program compile
+    // of generated C with "posix_spawn: Argument list too long".
+    if string.length(_aether_dev_root(inc_root)) > 0 {
+        return " $(find ${inc_root}/runtime ${inc_root}/std -type d -print | sed 's|^|-I|')"
+    }
     return " $(find ${inc_root} -type d -print | sed 's|^|-I|')"
 }
 

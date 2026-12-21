@@ -135,6 +135,21 @@ main() {
             _sh("rm -rf '${empty}'")
         }
 
+        spec.it("Dev checkout: -I covers runtime/ and std/, not the whole tree") callback {
+            // `ae` run from <checkout>/build resolves its include root to the
+            // checkout; a find over all of it put ~1900 -I flags on every
+            // c.program compile, past gcc's 128 KiB limit on Linux.
+            dev = _mktempdir()
+            _sh("mkdir -p '${dev}/build' '${dev}/runtime/a' '${dev}/std/b' '${dev}/tests/huge' '${dev}/benchmarks/x'")
+            _sh("touch '${dev}/build/libaether.a'")
+            raw, _e = _sh_capture("echo ${bldr._aether_include_flags(string.concat(dev, "/build"), "")}")
+            spec.assert_true(string.contains(raw, "/runtime/a") == 1, "runtime subdirs are on -I")
+            spec.assert_true(string.contains(raw, "/std/b") == 1, "std subdirs are on -I")
+            spec.assert_true(string.contains(raw, "/tests") == 0, "tests/ is not")
+            spec.assert_true(string.contains(raw, "/benchmarks") == 0, "benchmarks/ is not")
+            _sh("rm -rf '${dev}'")
+        }
+
         spec.it("Probe order: FHS wins over flat when both present") callback {
             // (lib/aether/libaether.a is checked before lib/libaether.a)
             both = _mktempdir()
